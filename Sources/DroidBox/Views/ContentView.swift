@@ -1,0 +1,275 @@
+import SwiftUI
+
+struct ContentView: View {
+    @Bindable var store: DroidBoxStore
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 260)
+        } detail: {
+            VStack(spacing: 0) {
+                if !store.envStatus.isReady {
+                    environmentAlertBanner
+                }
+
+                detailContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if store.showConsoleDrawer {
+                    consoleDrawer
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let toast = store.toastMessage {
+                    Text(toast)
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 1))
+                        .shadow(radius: 8, y: 4)
+                        .padding(.bottom, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy, value: store.toastMessage)
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    store.refreshAll(userInitiated: true)
+                } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                }
+                .help("刷新设备与环境状态")
+
+                Button {
+                    withAnimation(.snappy) {
+                        store.showConsoleDrawer.toggle()
+                    }
+                } label: {
+                    Label("日志", systemImage: "terminal")
+                }
+                .help("展开/收起后台 CLI 日志")
+
+                Button {
+                    store.showNewAVDSheet = true
+                } label: {
+                    Label("新建模拟器", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!store.envStatus.isReady)
+            }
+        }
+        .sheet(isPresented: $store.showNewAVDSheet) {
+            NewAVDSheet(store: store)
+        }
+        .sheet(isPresented: $store.showOnboardingSheet) {
+            OnboardingSheet(store: store)
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            List(selection: $store.selectedTab) {
+                Section("工作台") {
+                    ForEach(SidebarTab.allCases) { tab in
+                        NavigationLink(value: tab) {
+                            HStack {
+                                Label(tab.rawValue, systemImage: tab.systemImage)
+                                Spacer()
+                                if tab == .emulators {
+                                    let runningCount = store.avds.filter { $0.state.isRunning }.count
+                                    if runningCount > 0 {
+                                        Text("\(runningCount) 运行中")
+                                            .font(.caption2.weight(.medium))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Color.green.opacity(0.15), in: Capsule())
+                                            .foregroundStyle(.green)
+                                    }
+                                } else if tab == .images {
+                                    let installed = store.systemImages.filter(\.isInstalled).count
+                                    Text("\(installed) 已装")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+
+            Divider()
+
+            Button {
+                store.showOnboardingSheet = true
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill((store.envStatus.isReady ? Color.green : Color.orange).opacity(0.2))
+                            .frame(width: 24, height: 24)
+                        Circle()
+                            .fill(store.envStatus.isReady ? Color.green : Color.orange)
+                            .frame(width: 9, height: 9)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.envStatus.summaryText)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(store.envStatus.isReady ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.orange))
+                        Text(store.envStatus.isReady
+                             ? "\(store.storageMode.displayName) · \(store.hostArch)"
+                             : "点击立即初始化 ›")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(store.envStatus.isReady ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.orange))
+                }
+                .padding(10)
+                .background(
+                    (store.envStatus.isReady ? Color.green.opacity(0.08) : Color.orange.opacity(0.14)),
+                    in: RoundedRectangle(cornerRadius: 12)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(
+                            (store.envStatus.isReady ? Color.green.opacity(0.25) : Color.orange.opacity(0.45)),
+                            lineWidth: 1
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(10)
+        }
+    }
+
+    private var environmentAlertBanner: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(LinearGradient(colors: [.orange, .pink.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image(systemName: store.isInitializingEnvironment ? "arrow.down.circle.fill" : "sparkles")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 36, height: 36)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(store.isInitializingEnvironment ? "正在初始化 Android 运行环境..." : "需要初始化 Android 运行环境")
+                    .font(.subheadline.weight(.semibold))
+                if store.isInitializingEnvironment {
+                    HStack(spacing: 8) {
+                        ProgressView(value: store.initializationProgress)
+                            .frame(width: 160)
+                        Text(store.initializationStepText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text("缺少核心命令行工具或模拟器组件，初始化后即可下载镜像并启动设备。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            Button(store.isInitializingEnvironment ? "查看进度" : "立即初始化环境") {
+                store.showOnboardingSheet = true
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+            LinearGradient(
+                colors: [Color.orange.opacity(0.16), Color.pink.opacity(0.08)],
+                startPoint: .leading,
+                endPoint: .trailing
+            ),
+            in: RoundedRectangle(cornerRadius: 14)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.orange.opacity(0.4), lineWidth: 1)
+        )
+        .padding(.horizontal, 22)
+        .padding(.top, 14)
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch store.selectedTab {
+        case .emulators:
+            EmulatorsView(store: store)
+        case .images:
+            SystemImagesView(store: store)
+        case .settings:
+            SettingsView(store: store)
+        }
+    }
+
+    private var consoleDrawer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            HStack {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.green).frame(width: 7, height: 7)
+                    Text("底层 CLI 实时输出")
+                        .font(.caption.weight(.semibold))
+                }
+                Spacer()
+                Button("清空") {
+                    store.consoleLines.removeAll()
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+
+                Button("收起") {
+                    withAnimation(.snappy) {
+                        store.showConsoleDrawer = false
+                    }
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(store.consoleLines.enumerated()), id: \.offset) { idx, line in
+                            Text(line)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .id(idx)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                }
+                .frame(height: 120)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary, lineWidth: 1))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+                .onChange(of: store.consoleLines.count) { _, newCount in
+                    if newCount > 0 {
+                        proxy.scrollTo(newCount - 1, anchor: .bottom)
+                    }
+                }
+            }
+        }
+        .background(.bar)
+    }
+}
