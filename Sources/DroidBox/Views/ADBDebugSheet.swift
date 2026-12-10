@@ -10,7 +10,8 @@ struct ADBDebugSheet: View {
 
     enum DebugTab: String, CaseIterable, Identifiable {
         case tools = "快捷工具"
-        case simulation = "状态与调试"
+        case simulation = "状态模拟"
+        case workflows = "预设与流水线"
         case files = "文件浏览"
         case apps = "应用管理"
         case performance = "性能监控"
@@ -20,11 +21,24 @@ struct ADBDebugSheet: View {
         var localizedTitle: String {
             switch self {
             case .tools: return L10n.pick("快捷工具", "Tools")
-            case .simulation: return L10n.pick("状态与调试", "Simulate")
+            case .simulation: return L10n.pick("状态模拟", "Simulate")
+            case .workflows: return L10n.pick("预设与流水线", "Workflows")
             case .files: return L10n.pick("文件浏览", "Files")
             case .apps: return L10n.pick("应用管理", "Apps")
             case .performance: return L10n.pick("性能监控", "Perf")
             case .logcat: return "Logcat"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .tools: return "wrench.and.screwdriver"
+            case .simulation: return "slider.horizontal.3"
+            case .workflows: return "flowchart"
+            case .files: return "folder"
+            case .apps: return "square.grid.2x2"
+            case .performance: return "waveform.path.ecg"
+            case .logcat: return "terminal"
             }
         }
     }
@@ -100,7 +114,7 @@ struct ADBDebugSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.pick("ADB 调试工具 · \(target.displayName)", "ADB Debug Tools · \(target.displayName)", language: store.appLanguage))
@@ -110,13 +124,6 @@ struct ADBDebugSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Picker("", selection: $selectedTab) {
-                    ForEach(DebugTab.allCases) { tab in
-                        Text(tab.localizedTitle).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 460)
 
                 if !isStandaloneWindow {
                     Button {
@@ -132,26 +139,44 @@ struct ADBDebugSheet: View {
                         .buttonStyle(.borderless)
                 }
             }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
 
             Divider()
 
-            switch selectedTab {
-            case .tools:
-                toolsTab
-            case .simulation:
-                simulationTab
-            case .files:
-                filesTab
-            case .apps:
-                appsTab
-            case .performance:
-                performanceTab
-            case .logcat:
-                logcatTab
+            HStack(spacing: 0) {
+                List(DebugTab.allCases, selection: $selectedTab) { tab in
+                    Label(tab.localizedTitle, systemImage: tab.systemImage)
+                        .tag(tab)
+                }
+                .listStyle(.sidebar)
+                .frame(width: 158)
+
+                Divider()
+
+                Group {
+                    switch selectedTab {
+                    case .tools:
+                        toolsTab
+                    case .simulation:
+                        simulationTab
+                    case .workflows:
+                        workflowsTab
+                    case .files:
+                        filesTab
+                    case .apps:
+                        appsTab
+                    case .performance:
+                        performanceTab
+                    case .logcat:
+                        logcatTab
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
-        .padding(20)
-        .frame(minWidth: 720, minHeight: 500)
+        .frame(minWidth: 780, minHeight: 520)
         .onDisappear {
             stopLogcat()
             stopPerfSampling()
@@ -300,10 +325,10 @@ struct ADBDebugSheet: View {
         }
     }
 
-    private var simulationTab: some View {
+    private var workflowsTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                GroupBox("调试场景预设") {
+                GroupBox(L10n.pick("调试场景预设", "Debug Scene Presets", language: store.appLanguage)) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
                             TextField("输入预设名称（如 弱网低电量夜间）", text: $newPresetName)
@@ -442,8 +467,14 @@ struct ADBDebugSheet: View {
                     }
                     .padding(8)
                 }
+            }
+        }
+    }
 
-                GroupBox("开发者选项与动态全局代理") {
+    private var simulationTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                GroupBox(L10n.pick("开发者选项与动态全局代理", "Developer Options & Dynamic Proxy", language: store.appLanguage)) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
                             Text("布局边界:")
@@ -722,7 +753,7 @@ struct ADBDebugSheet: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                         } else {
-                            Button("下载到桌面") {
+                            Button(L10n.pick("下载到导出目录", "Download", language: store.appLanguage)) {
                                 Task { await store.pullRemoteFile(item, on: target) }
                             }
                             .buttonStyle(.bordered)

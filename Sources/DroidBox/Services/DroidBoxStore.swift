@@ -11,6 +11,7 @@ final class DroidBoxStore {
     var keepEmulatorsAliveOnQuit: Bool = true
     var showMenuBarIcon: Bool = true
     var launchAtLogin: Bool = false
+    var showRemoteControlBar: Bool = true
     var favoriteAVDNames: Set<String> = []
     var favoriteAppPackages: Set<String> = []
     var menuBarFavoritesOnly: Bool = false
@@ -102,6 +103,9 @@ final class DroidBoxStore {
         }
         if defaults.object(forKey: "droidbox.menuBarFavoritesOnly") != nil {
             menuBarFavoritesOnly = defaults.bool(forKey: "droidbox.menuBarFavoritesOnly")
+        }
+        if defaults.object(forKey: "droidbox.showRemoteControlBar") != nil {
+            showRemoteControlBar = defaults.bool(forKey: "droidbox.showRemoteControlBar")
         }
         if let rawAppearance = defaults.string(forKey: "droidbox.appAppearance"),
            let parsed = AppAppearance(rawValue: rawAppearance) {
@@ -283,10 +287,11 @@ final class DroidBoxStore {
             ("已删除 ", "Deleted "),
             ("已克隆为 ", "Cloned as "),
             ("已创建模拟器 ", "Created emulator "),
-            ("截图已保存到桌面: ", "Screenshot saved to Desktop: "),
-            ("录屏已保存到桌面: ", "Recording saved to Desktop: "),
-            ("Bugreport 已保存到桌面: ", "Bugreport saved to Desktop: "),
-            ("已导出 APK 到桌面: ", "Exported APK to Desktop: "),
+            ("截图已保存: ", "Saved screenshot: "),
+            ("录屏已保存: ", "Saved recording: "),
+            ("Bugreport 已保存: ", "Saved Bugreport: "),
+            ("已导出 APK: ", "Exported APK: "),
+            ("已下载: ", "Downloaded: "),
             ("APK 安装成功: ", "Installed APK: "),
             ("文件传输失败: ", "Failed to push file: "),
             ("已传至 ", "Pushed to "),
@@ -994,6 +999,41 @@ final class DroidBoxStore {
         creationStatusText = ""
     }
 
+    func quickCreateRecommendedAVD() async {
+        guard envStatus.isReady else {
+            showOnboardingSheet = true
+            return
+        }
+        let targetPkg = systemImages.first(where: { $0.isInstalled && $0.formFactor == .phone })?.packagePath
+            ?? systemImages.first(where: { $0.formFactor == .phone })?.packagePath
+            ?? "system-images/android-35/google_apis/\(hostArch)"
+
+        if !systemImages.contains(where: { $0.packagePath == targetPkg && $0.isInstalled }) {
+            creationStatusText = L10n.pick("正在下载推荐系统镜像...", "Downloading recommended system image...", language: appLanguage)
+            showToast(L10n.pick("正在下载推荐系统镜像并创建模拟器...", "Downloading image & creating emulator...", language: appLanguage))
+            do {
+                try await installSDKPackages([targetPkg])
+            } catch {
+                creationStatusText = ""
+                showToast(L10n.pick("下载推荐镜像失败: \(error.localizedDescription)", "Failed to download image: \(error.localizedDescription)", language: appLanguage))
+                return
+            }
+        }
+
+        let baseName = "medium_phone_API_35"
+        var finalName = baseName
+        var counter = 2
+        while avds.contains(where: { $0.name.caseInsensitiveCompare(finalName) == .orderedSame }) {
+            finalName = "\(baseName)_\(counter)"
+            counter += 1
+        }
+
+        await createAVD(name: finalName, profileId: "medium_phone", packagePath: targetPkg)
+        if let created = avds.first(where: { $0.name == finalName }) {
+            startAVD(created, option: .normal)
+        }
+    }
+
     func startAVD(_ avd: AVDDevice, option: LaunchOption = .normal) {
         avdLaunchErrors.removeValue(forKey: avd.name)
 
@@ -1254,21 +1294,8 @@ final class DroidBoxStore {
     }
 
     func takeScreenshot(of avd: AVDDevice) async {
-        guard let serial = avd.state.serial, let adbPath = envManager.adbPath(for: storageMode) else { return }
-        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd_HHmmss"
-        let outFile = desktop.appendingPathComponent("DroidBox_\(avd.name)_\(formatter.string(from: Date())).png")
-
-        let env = envManager.buildEnvironment(for: storageMode)
-        appendLog("$ adb -s \(serial) exec-out screencap -p > \(outFile.path)")
-        let shellCmd = "\"\(adbPath)\" -s \(serial) exec-out screencap -p > \"\(outFile.path)\""
-        if let res = try? await runner.run(executablePath: "/bin/zsh", arguments: ["-c", shellCmd], environment: env),
-           res.exitCode == 0 {
-            showToast("截图已保存到桌面: \(outFile.lastPathComponent)")
-        } else {
-            showToast("截屏失败")
-        }
+        guard let target = avd.adbTarget else { return }
+        await takeScreenshot(of: target)
     }
 
     // MARK: - AVD Hardware Config & Clone
@@ -1497,50 +1524,11 @@ final class DroidBoxStore {
     // MARK: - ADB Debug Tools (Record, Push, Deep Link, Apps, Logcat)
 
     func toggleScreenRecord(for avd: AVDDevice) async {
-        if let entry = screenRecordProcesses.removeValue(forKey: avd.name) {
-            recordingAVDNames.remove(avd.name)
-            if entry.process.isRunning {
-                kill(entry.process.processIdentifier, SIGINT)
-                try? await Task.sleep(for: .milliseconds(900))
-            }
-            let pullRes = await runADB(serial: entry.serial, arguments: ["pull", entry.remotePath, entry.localURL.path])
-            _ = await runADB(serial: entry.serial, arguments: ["shell", "rm", "-f", entry.remotePath], logCommand: false)
-            if pullRes?.exitCode == 0 {
-                showToast("录屏已保存到桌面: \(entry.localURL.lastPathComponent)")
-            } else {
-                showToast("导出录屏失败")
-            }
-            return
-        }
-
-        guard let serial = avd.state.serial, let adbPath = envManager.adbPath(for: storageMode) else {
+        guard let target = avd.adbTarget else {
             showToast("请先启动模拟器")
             return
         }
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd_HHmmss"
-        let stamp = formatter.string(from: Date())
-        let remotePath = "/sdcard/Download/droidbox_rec_\(stamp).mp4"
-        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
-        let localURL = desktop.appendingPathComponent("DroidBox_\(avd.name)_\(stamp).mp4")
-
-        let env = envManager.buildEnvironment(for: storageMode)
-        appendLog("$ adb -s \(serial) shell screenrecord \(remotePath)")
-        do {
-            let proc = try runner.launchDetached(
-                executablePath: adbPath,
-                arguments: ["-s", serial, "shell", "screenrecord", remotePath],
-                environment: env
-            ) { [weak self] line in
-                Task { @MainActor in self?.appendLog(line) }
-            }
-            screenRecordProcesses[avd.name] = (proc, remotePath, serial, localURL)
-            recordingAVDNames.insert(avd.name)
-            showToast("开始录屏，再次点击停止并保存")
-        } catch {
-            showToast("启动录屏失败: \(error.localizedDescription)")
-        }
+        await toggleScreenRecord(for: target)
     }
 
     func pushFile(url: URL, to avd: AVDDevice) async {
@@ -1780,7 +1768,7 @@ final class DroidBoxStore {
                 }
             }
         }
-        showToast(L10n.pick("已完成 \(targets.count) 台设备批量截屏（已保存桌面）", "Saved \(targets.count) screenshots to Desktop", language: appLanguage))
+        showToast(L10n.pick("已完成 \(targets.count) 台设备批量截屏（已保存至导出目录）", "Saved \(targets.count) screenshots to output folder", language: appLanguage))
     }
 
     func stopAllRunningAVDs() async {
@@ -2146,7 +2134,7 @@ final class DroidBoxStore {
         let shellCmd = "\"\(adbPath)\" -s \(target.serial) exec-out screencap -p > \"\(outFile.path)\""
         if let res = try? await runner.run(executablePath: "/bin/zsh", arguments: ["-c", shellCmd], environment: env),
            res.exitCode == 0 {
-            showToast("截图已保存到桌面: \(outFile.lastPathComponent)")
+            showToast(L10n.pick("截图已保存: \(outFile.lastPathComponent)", "Saved screenshot: \(outFile.lastPathComponent)", language: appLanguage))
         } else {
             showToast("截屏失败")
         }
@@ -2163,7 +2151,7 @@ final class DroidBoxStore {
             let pullRes = await runADB(serial: entry.serial, arguments: ["pull", entry.remotePath, entry.localURL.path])
             _ = await runADB(serial: entry.serial, arguments: ["shell", "rm", "-f", entry.remotePath], logCommand: false)
             if pullRes?.exitCode == 0 {
-                showToast("录屏已保存到桌面: \(entry.localURL.lastPathComponent)")
+                showToast(L10n.pick("录屏已保存: \(entry.localURL.lastPathComponent)", "Saved recording: \(entry.localURL.lastPathComponent)", language: appLanguage))
             } else {
                 showToast("导出录屏失败")
             }
@@ -2258,14 +2246,14 @@ final class DroidBoxStore {
     }
 
     func pullRemoteFile(_ item: RemoteFileItem, on target: ADBTarget) async {
-        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
-        let localURL = desktop.appendingPathComponent(item.name)
+        let outDir = outputDirectoryURL()
+        let localURL = outDir.appendingPathComponent(item.name)
         guard let res = await runADB(serial: target.serial, arguments: ["pull", item.fullPath, localURL.path]),
               res.exitCode == 0 else {
             showToast("下载失败: \(item.name)")
             return
         }
-        showToast("已下载到桌面: \(item.name)")
+        showToast(L10n.pick("已下载: \(item.name)", "Downloaded: \(item.name)", language: appLanguage))
     }
 
     func deleteRemoteFile(_ item: RemoteFileItem, on target: ADBTarget) async -> Bool {
@@ -2348,7 +2336,7 @@ final class DroidBoxStore {
         showToast("正在生成 Bugreport（可能需要数十秒）...")
         if let res = await runADB(serial: target.serial, arguments: ["bugreport", outURL.path]),
            res.exitCode == 0 {
-            showToast("Bugreport 已保存到桌面: \(outURL.lastPathComponent)")
+            showToast(L10n.pick("Bugreport 已保存: \(outURL.lastPathComponent)", "Saved Bugreport: \(outURL.lastPathComponent)", language: appLanguage))
         } else {
             showToast("导出 Bugreport 失败")
         }
@@ -2475,7 +2463,7 @@ final class DroidBoxStore {
         let localURL = outDir.appendingPathComponent("\(packageName).apk")
         if let pullRes = await runADB(serial: target.serial, arguments: ["pull", remoteAPK, localURL.path]),
            pullRes.exitCode == 0 {
-            showToast("已导出 APK 到桌面: \(packageName).apk")
+            showToast(L10n.pick("已导出 APK: \(packageName).apk", "Exported APK: \(packageName).apk", language: appLanguage))
         } else {
             showToast("导出 APK 失败")
         }
@@ -2643,6 +2631,11 @@ final class DroidBoxStore {
     func setMenuBarFavoritesOnly(_ value: Bool) {
         menuBarFavoritesOnly = value
         UserDefaults.standard.set(value, forKey: "droidbox.menuBarFavoritesOnly")
+    }
+
+    func setShowRemoteControlBar(_ value: Bool) {
+        showRemoteControlBar = value
+        UserDefaults.standard.set(value, forKey: "droidbox.showRemoteControlBar")
     }
 
     func setAppAppearance(_ appearance: AppAppearance) {

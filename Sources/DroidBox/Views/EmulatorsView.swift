@@ -51,6 +51,26 @@ struct EmulatorsView: View {
                     Spacer()
 
                     Button {
+                        Task { await store.quickCreateRecommendedAVD() }
+                    } label: {
+                        Label(L10n.pick("一键推荐", "Quick Create", language: store.appLanguage), systemImage: "sparkles")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!store.envStatus.isReady)
+                    .help(L10n.pick("一键创建并启动推荐模拟器 (Medium Phone)", "Quick create & start recommended emulator", language: store.appLanguage))
+
+                    Button {
+                        store.setShowRemoteControlBar(!store.showRemoteControlBar)
+                    } label: {
+                        Label(
+                            L10n.pick("遥控条", "Remote", language: store.appLanguage),
+                            systemImage: store.showRemoteControlBar ? "gamecontroller.fill" : "gamecontroller"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .help(L10n.pick("显示/隐藏设备卡片快捷遥控条", "Show/Hide mini remote bar on device cards", language: store.appLanguage))
+
+                    Button {
                         showWirelessSheet = true
                     } label: {
                         Label(L10n.pick("无线连接", "Wireless ADB", language: store.appLanguage), systemImage: "wifi")
@@ -66,7 +86,7 @@ struct EmulatorsView: View {
                             Button(L10n.pick("向全部在线设备安装 APK...", "Install APK to All Connected...", language: store.appLanguage)) {
                                 pickAPKForBatchInstall()
                             }
-                            Button(L10n.pick("全部设备截屏到桌面", "Screenshot All Devices to Desktop", language: store.appLanguage)) {
+                            Button(L10n.pick("全部设备截屏到导出目录", "Screenshot All Devices", language: store.appLanguage)) {
                                 Task { await store.batchTakeScreenshots() }
                             }
                             Divider()
@@ -177,10 +197,17 @@ struct EmulatorsView: View {
                 .multilineTextAlignment(.center)
             if !filterRunningOnly {
                 if store.envStatus.isReady {
-                    Button(L10n.pick("新建模拟器", "New Emulator", language: store.appLanguage)) {
-                        store.showNewAVDSheet = true
+                    HStack(spacing: 12) {
+                        Button(L10n.pick("一键创建并启动推荐模拟器", "Quick Start Recommended", language: store.appLanguage)) {
+                            Task { await store.quickCreateRecommendedAVD() }
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button(L10n.pick("新建模拟器", "Custom New Emulator", language: store.appLanguage)) {
+                            store.showNewAVDSheet = true
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
                     .padding(.top, 4)
                 } else {
                     Button(L10n.pick("立即初始化环境", "Initialize Now", language: store.appLanguage)) {
@@ -256,7 +283,9 @@ struct EmulatorsView: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(store.recordingAVDNames.contains(avd.name) ? .red : nil)
-                    .help(store.recordingAVDNames.contains(avd.name) ? "停止录屏并保存到桌面" : "开始录屏")
+                    .help(store.recordingAVDNames.contains(avd.name)
+                          ? L10n.pick("停止录屏并保存", "Stop Recording & Save", language: store.appLanguage)
+                          : L10n.pick("开始录屏", "Start Recording", language: store.appLanguage))
 
                     Button {
                         Task { await store.takeScreenshot(of: avd) }
@@ -264,7 +293,7 @@ struct EmulatorsView: View {
                         Image(systemName: "camera")
                     }
                     .buttonStyle(.bordered)
-                    .help("截屏并保存到桌面")
+                    .help(L10n.pick("截屏并保存到导出目录", "Screenshot to Output Folder", language: store.appLanguage))
 
                     Button {
                         debuggingTarget = avd.adbTarget
@@ -373,8 +402,10 @@ struct EmulatorsView: View {
                 .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            if let target = avd.adbTarget {
+            if store.showRemoteControlBar, let target = avd.adbTarget {
+                if store.showRemoteControlBar {
                 miniRemoteBar(for: target)
+            }
             }
         }
         .padding(16)
@@ -529,7 +560,7 @@ struct EmulatorsView: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(store.recordingSerials.contains(target.serial) ? .red : nil)
-                    .help("录屏并保存到桌面")
+                    .help(L10n.pick("录屏并保存到导出目录", "Record Screen to Output Folder", language: store.appLanguage))
 
                     Button {
                         Task { await store.takeScreenshot(of: target) }
@@ -537,7 +568,7 @@ struct EmulatorsView: View {
                         Image(systemName: "camera")
                     }
                     .buttonStyle(.bordered)
-                    .help("截屏并保存到桌面")
+                    .help(L10n.pick("截屏并保存到导出目录", "Screenshot to Output Folder", language: store.appLanguage))
 
                     Button {
                         debuggingTarget = target
@@ -557,7 +588,9 @@ struct EmulatorsView: View {
                 }
             }
 
-            miniRemoteBar(for: target)
+            if store.showRemoteControlBar {
+                miniRemoteBar(for: target)
+            }
         }
         .padding(16)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))

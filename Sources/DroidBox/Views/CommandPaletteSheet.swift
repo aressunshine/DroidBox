@@ -30,7 +30,7 @@ struct CommandPaletteSheet: View {
         return [
             PaletteCommand(
                 id: "screenshot",
-                title: L10n.pick("截屏到桌面", "Take Screenshot to Desktop", language: lang),
+                title: L10n.pick("截屏保存", "Take Screenshot", language: lang),
                 subtitle: L10n.pick("对当前选中设备截屏", "Capture screenshot of selected device", language: lang),
                 icon: "camera",
                 keywords: "screenshot screencap 截屏 截图",
@@ -42,7 +42,7 @@ struct CommandPaletteSheet: View {
             PaletteCommand(
                 id: "record",
                 title: L10n.pick("开始 / 停止录屏", "Toggle Screen Recording", language: lang),
-                subtitle: L10n.pick("录制屏幕视频并导出 MP4 到桌面", "Record screen and save MP4 to Desktop", language: lang),
+                subtitle: L10n.pick("录制屏幕视频并导出 MP4 到导出目录", "Record screen and save MP4 to output folder", language: lang),
                 icon: "record.circle",
                 keywords: "record video 录屏 视频",
                 requiresDevice: true
@@ -96,7 +96,7 @@ struct CommandPaletteSheet: View {
             PaletteCommand(
                 id: "batch_screenshot",
                 title: L10n.pick("全部在线设备批量截屏", "Batch Screenshot All Devices", language: lang),
-                subtitle: L10n.pick("保存所有在线设备画面到桌面", "Save screenshots from all devices", language: lang),
+                subtitle: L10n.pick("保存所有在线设备画面到导出目录", "Save screenshots from all devices", language: lang),
                 icon: "photo.stack",
                 keywords: "batch screenshot 批量 截屏",
                 requiresDevice: true

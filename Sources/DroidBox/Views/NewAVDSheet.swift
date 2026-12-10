@@ -93,6 +93,13 @@ struct NewAVDSheet: View {
             }
 
             HStack {
+                Button(L10n.pick("一键创建推荐设备", "Quick Create Recommended", language: store.appLanguage)) {
+                    dismiss()
+                    Task { await store.quickCreateRecommendedAVD() }
+                }
+                .buttonStyle(.bordered)
+                .disabled(isCreating)
+
                 Spacer()
                 Button(L10n.pick("取消", "Cancel", language: store.appLanguage)) { dismiss() }
                     .keyboardShortcut(.cancelAction)

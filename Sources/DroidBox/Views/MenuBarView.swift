@@ -44,13 +44,49 @@ struct MenuBarView: View {
 
             Divider()
 
-            if displayedAVDs.isEmpty {
-                Text(store.menuBarFavoritesOnly ? "暂无收藏模拟器" : "暂无模拟器")
+            if displayedAVDs.isEmpty && store.physicalDevices.isEmpty {
+                Text(store.menuBarFavoritesOnly ? L10n.pick("暂无收藏设备", "No favorite devices", language: store.appLanguage) : L10n.pick("暂无设备", "No devices", language: store.appLanguage))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 12)
             } else {
+                ForEach(store.physicalDevices) { device in
+                    let target = device.adbTarget
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(Color.blue)
+                            .frame(width: 7, height: 7)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(device.displayName)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                            Text(device.isWireless ? L10n.pick("无线真机", "Wireless", language: store.appLanguage) : "USB")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        Button {
+                            Task { await store.takeScreenshot(of: target) }
+                        } label: {
+                            Image(systemName: "camera")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            pickAPKAndInstall(onTarget: target)
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+
                 ForEach(displayedAVDs) { avd in
                     HStack(spacing: 8) {
                         Circle()
@@ -76,7 +112,7 @@ struct MenuBarView: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .help("截屏到桌面")
+                            .help(L10n.pick("截屏到导出目录", "Screenshot to Output Folder", language: store.appLanguage))
 
                             Button {
                                 pickAPKAndInstall(on: avd)
@@ -128,12 +164,17 @@ struct MenuBarView: View {
     }
 
     private func pickAPKAndInstall(on avd: AVDDevice) {
+        guard let target = avd.adbTarget else { return }
+        pickAPKAndInstall(onTarget: target)
+    }
+
+    private func pickAPKAndInstall(onTarget target: ADBTarget) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         if panel.runModal() == .OK, let url = panel.url {
-            Task { await store.installAPK(url: url, on: avd) }
+            Task { await store.installAPK(url: url, on: target) }
         }
     }
 }

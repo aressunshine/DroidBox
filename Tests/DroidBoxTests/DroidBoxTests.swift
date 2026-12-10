@@ -757,6 +757,20 @@ final class DroidBoxStoreMockTests: XCTestCase {
         XCTAssertEqual(store.outputDirectoryURL().path, customOut.path)
         XCTAssertTrue(FileManager.default.fileExists(atPath: customOut.path))
 
+        let avd = AVDDevice(
+            name: "pixel_test",
+            profileName: "Medium Phone",
+            apiDisplay: "API 35",
+            arch: "arm64-v8a",
+            isTablet: false,
+            state: .running(serial: "emulator-5554")
+        )
+        await store.takeScreenshot(of: avd)
+        XCTAssertTrue(mockRunner.calls.contains {
+            $0.executablePath == "/bin/zsh" &&
+            ($0.arguments.last?.contains(customOut.path) ?? false)
+        })
+
         XCTAssertFalse(store.isFavoriteApp("com.example.demo"))
         store.toggleFavoriteApp("com.example.demo")
         XCTAssertTrue(store.isFavoriteApp("com.example.demo"))
