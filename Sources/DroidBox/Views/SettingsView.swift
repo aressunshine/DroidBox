@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable var store: DroidBoxStore
@@ -10,6 +11,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 storageSection
                 diagnosticsSection
+                teamBundleSection
                 behaviorSection
                 aboutAndUpdateSection
             }
@@ -69,6 +71,37 @@ struct SettingsView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(store.envStatus.hasPlatformTools ? .green : .secondary)
+            }
+        }
+        .padding(18)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
+    }
+
+    private var teamBundleSection: some View {
+        let lang = store.appLanguage
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.pick("团队配置共享 (.droidbox)", "Team Bundle (.droidbox)", language: lang))
+                        .font(.headline)
+                    Text(L10n.pick("导出当前模拟器硬件规格、启动参数与调试场景预设，一键分享给团队成员复刻环境", "Export emulator templates, launch configs, and scene presets to share with your team", language: lang))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                HStack(spacing: 8) {
+                    Button(L10n.pick("导入配置包", "Import Bundle", language: lang)) {
+                        pickBundleToImport()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isImportingBundle)
+
+                    Button(L10n.pick("导出配置包", "Export Bundle", language: lang)) {
+                        exportBundleWithSavePanel()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             }
         }
         .padding(18)
@@ -425,6 +458,25 @@ struct SettingsView: View {
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
             store.setStorageMode(.custom(url.path))
+        }
+    }
+
+    private func exportBundleWithSavePanel() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "droidbox") ?? .json]
+        panel.nameFieldStringValue = "DroidBox_Team_Config.droidbox"
+        if panel.runModal() == .OK, let url = panel.url {
+            store.exportDroidBoxBundle(to: url)
+        }
+    }
+
+    private func pickBundleToImport() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "droidbox") ?? .json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            store.prepareImportBundle(from: url)
         }
     }
 }

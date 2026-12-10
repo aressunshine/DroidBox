@@ -51,6 +51,8 @@ final class DroidBoxStore {
     var availableAppUpdate: AppUpdateInfo? = nil
     var appUpdateStatusMessage: String? = nil
     var pendingAPKReinstall: PendingAPKReinstall? = nil
+    var pendingImportBundle: DroidBoxBundle? = nil
+    var isImportingBundle: Bool = false
     var recordingAVDNames: Set<String> = []
     var recordingSerials: Set<String> = []
     var avdLaunchErrors: [String: String] = [:]
@@ -2660,6 +2662,121 @@ final class DroidBoxStore {
         guard url.path.contains("/releases/tag/") else { return nil }
         let tag = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         return tag.isEmpty ? nil : tag
+    }
+
+    // MARK: - Team Bundle (.droidbox) Export & Import
+
+    private func readINIValue(_ key: String, for avdName: String) -> String? {
+        let url = avdConfigINIURL(for: avdName)
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        for line in content.components(separatedBy: .newlines) {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == key {
+                return parts[1].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+
+    func buildDroidBoxBundle(name: String = "DroidBox Team Bundle") -> DroidBoxBundle {
+        let templates: [AVDTemplate] = avds.map { avd in
+            let rawSysDir = readINIValue("image.sysdir.1", for: avd.name) ?? ""
+            let trimmedSysDir = rawSysDir.hasSuffix("/") ? String(rawSysDir.dropLast()) : rawSysDir
+            let profileId = readINIValue("hw.device.name", for: avd.name) ?? "medium_phone"
+            return AVDTemplate(
+                name: avd.name,
+                profileId: profileId,
+                systemImagePath: trimmedSysDir,
+                hardwareConfig: loadAVDConfig(for: avd.name),
+                launchConfig: loadLaunchConfig(for: avd.name)
+            )
+        }
+        return DroidBoxBundle(
+            bundleName: name,
+            exportedAt: Date(),
+            avds: templates,
+            scenePresets: loadScenePresets()
+        )
+    }
+
+    func exportDroidBoxBundle(to url: URL) {
+        let bundleName = url.deletingPathExtension().lastPathComponent
+        let bundle = buildDroidBoxBundle(name: bundleName.isEmpty ? "DroidBox Bundle" : bundleName)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+
+        do {
+            let data = try encoder.encode(bundle)
+            try data.write(to: url, options: .atomic)
+            appendLog("$ 导出配置包: \(url.path) (\(bundle.avds.count) AVDs, \(bundle.scenePresets.count) presets)")
+            showToast(L10n.pick("已导出配置包: \(url.lastPathComponent)", "Exported bundle: \(url.lastPathComponent)", language: appLanguage))
+        } catch {
+            showToast(L10n.pick("导出配置包失败: \(error.localizedDescription)", "Failed to export bundle: \(error.localizedDescription)", language: appLanguage))
+        }
+    }
+
+    nonisolated static func decodeDroidBoxBundle(from data: Data) throws -> DroidBoxBundle {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(DroidBoxBundle.self, from: data)
+    }
+
+    func prepareImportBundle(from url: URL) {
+        do {
+            let data = try Data(contentsOf: url)
+            let bundle = try Self.decodeDroidBoxBundle(from: data)
+            pendingImportBundle = bundle
+        } catch {
+            showToast(L10n.pick("读取 .droidbox 配置包失败", "Failed to read .droidbox bundle", language: appLanguage))
+        }
+    }
+
+    func importDroidBoxBundle(_ bundle: DroidBoxBundle) async {
+        guard !isImportingBundle else { return }
+        isImportingBundle = true
+        defer { isImportingBundle = false }
+
+        // 1. Merge scene presets (deduplicating by name, incoming updates existing)
+        var mergedPresets = loadScenePresets()
+        for preset in bundle.scenePresets {
+            if let idx = mergedPresets.firstIndex(where: { $0.name == preset.name }) {
+                mergedPresets[idx] = preset
+            } else {
+                mergedPresets.append(preset)
+            }
+        }
+        saveScenePresets(mergedPresets)
+
+        // 2. Import AVD templates
+        var createdCount = 0
+        var updatedCount = 0
+        for tpl in bundle.avds {
+            saveLaunchConfig(tpl.launchConfig, for: tpl.name)
+            let exists = avds.contains { $0.name.caseInsensitiveCompare(tpl.name) == .orderedSame }
+            if exists {
+                _ = saveAVDConfig(tpl.hardwareConfig, for: tpl.name)
+                updatedCount += 1
+            } else if envStatus.isReady {
+                let pkgPath = tpl.systemImagePath.isEmpty
+                    ? "system-images/android-35/google_apis/\(hostArch)"
+                    : tpl.systemImagePath
+                if !systemImages.contains(where: { $0.packagePath == pkgPath && $0.isInstalled }) {
+                    appendLog("$ 安装配置包依赖镜像: \(pkgPath)")
+                    try? await installSDKPackages([pkgPath])
+                }
+                await createAVD(name: tpl.name, profileId: tpl.profileId, packagePath: pkgPath)
+                _ = saveAVDConfig(tpl.hardwareConfig, for: tpl.name)
+                createdCount += 1
+            }
+        }
+
+        await refreshAVDs()
+        showToast(L10n.pick(
+            "导入完成：新建 \(createdCount) 台设备，更新 \(updatedCount) 台配置，同步 \(bundle.scenePresets.count) 个预设",
+            "Imported: \(createdCount) created, \(updatedCount) updated, \(bundle.scenePresets.count) presets",
+            language: appLanguage
+        ))
     }
 
     func openAppUpdateDownload() {

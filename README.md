@@ -1,6 +1,25 @@
 # DroidBox
 
-轻量级 macOS 原生 Android 模拟器管理工具（基于 SwiftUI 构建），无需安装庞大的 Android Studio 即可完成环境初始化、系统镜像管理、模拟器启停与日常 ADB 调试。
+轻量级 macOS 原生 Android 模拟器与真机管理工具（基于 SwiftUI 构建），无需安装庞大的 Android Studio 即可完成环境初始化、系统镜像管理、模拟器启停与日常 ADB 调试。
+
+## 快速安装（推荐）
+
+### Homebrew Cask（免 Gatekeeper 拦截弹窗）
+```zsh
+brew tap aressunshine/droidbox https://github.com/aressunshine/DroidBox
+brew install --cask droidbox
+```
+
+升级到最新版本：
+```zsh
+brew upgrade --cask droidbox
+```
+
+### 直接下载 DMG
+前往 [GitHub Releases](https://github.com/aressunshine/DroidBox/releases) 下载 `DroidBox.dmg`，拖入「应用程序」后如遇系统安全拦截，执行一次：
+```zsh
+xattr -cr /Applications/DroidBox.app
+```
 
 ## 核心特性
 

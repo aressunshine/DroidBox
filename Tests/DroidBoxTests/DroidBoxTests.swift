@@ -301,6 +301,29 @@ final class DroidBoxTests: XCTestCase {
         XCTAssertEqual(DroidBoxStore.translateToastToEnglish("ADB 服务已重启"), "ADB server restarted")
         XCTAssertEqual(DroidBoxStore.translateToastToEnglish("已安装 Android 15"), "Installed Android 15")
     }
+
+    func testDroidBoxBundleCodableRoundTrip() throws {
+        let tpl = AVDTemplate(
+            name: "qa_pixel_35",
+            profileId: "medium_phone",
+            systemImagePath: "system-images/android-35/google_apis/arm64-v8a",
+            hardwareConfig: AVDHardwareConfig(ramMB: 4096, vmHeapMB: 512, gpuMode: "host"),
+            launchConfig: AVDLaunchConfig(httpProxy: "127.0.0.1:8888", noAudio: true)
+        )
+        let preset = DebugScenePreset(name: "QA 抓包预设", darkMode: true, httpProxy: "127.0.0.1:8888")
+        let bundle = DroidBoxBundle(
+            bundleName: "QA Team",
+            exportedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            avds: [tpl],
+            scenePresets: [preset]
+        )
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(bundle)
+        let decoded = try DroidBoxStore.decodeDroidBoxBundle(from: data)
+        XCTAssertEqual(decoded, bundle)
+    }
 }
 
 final class MockCLIRunner: CLIRunning, @unchecked Sendable {
@@ -636,5 +659,35 @@ final class DroidBoxStoreMockTests: XCTestCase {
         XCTAssertEqual(perf.totalFrames, 500)
         XCTAssertEqual(perf.jankyFrames, 10)
         XCTAssertEqual(perf.cpuPercent, 8.5, accuracy: 0.1)
+    }
+
+    func testExportAndImportDroidBoxBundle() async throws {
+        let bundleFile = tempSDK.appendingPathComponent("team.droidbox")
+        store.saveScenePresets([DebugScenePreset(name: "ExistingPreset", darkMode: false)])
+        store.exportDroidBoxBundle(to: bundleFile)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bundleFile.path))
+
+        let incoming = DroidBoxBundle(
+            bundleName: "ImportedTeam",
+            avds: [
+                AVDTemplate(
+                    name: "bundle_test_avd",
+                    profileId: "medium_phone",
+                    systemImagePath: "system-images/android-35/google_apis/arm64-v8a",
+                    hardwareConfig: AVDHardwareConfig(ramMB: 4096),
+                    launchConfig: AVDLaunchConfig(httpProxy: "127.0.0.1:9090", noAudio: true)
+                )
+            ],
+            scenePresets: [DebugScenePreset(name: "TeamPreset", darkMode: true, httpProxy: "127.0.0.1:9090")]
+        )
+
+        await store.importDroidBoxBundle(incoming)
+        let presets = store.loadScenePresets()
+        XCTAssertTrue(presets.contains { $0.name == "ExistingPreset" })
+        XCTAssertTrue(presets.contains { $0.name == "TeamPreset" && $0.darkMode })
+
+        let launch = store.loadLaunchConfig(for: "bundle_test_avd")
+        XCTAssertEqual(launch.httpProxy, "127.0.0.1:9090")
+        XCTAssertTrue(launch.noAudio)
     }
 }

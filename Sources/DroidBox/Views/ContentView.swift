@@ -94,6 +94,28 @@ struct ContentView: View {
         } message: { pending in
             Text(pending.message)
         }
+        .alert(
+            L10n.pick("导入 DroidBox 配置包", "Import DroidBox Bundle", language: store.appLanguage),
+            isPresented: Binding(
+                get: { store.pendingImportBundle != nil },
+                set: { if !$0 { store.pendingImportBundle = nil } }
+            ),
+            presenting: store.pendingImportBundle
+        ) { bundle in
+            Button(L10n.pick("开始导入", "Import", language: store.appLanguage)) {
+                store.pendingImportBundle = nil
+                Task { await store.importDroidBoxBundle(bundle) }
+            }
+            Button(L10n.pick("取消", "Cancel", language: store.appLanguage), role: .cancel) {
+                store.pendingImportBundle = nil
+            }
+        } message: { bundle in
+            Text(L10n.pick(
+                "配置包「\(bundle.bundleName)」包含 \(bundle.avds.count) 台模拟器模板与 \(bundle.scenePresets.count) 个调试场景预设。缺失的系统镜像将自动下载（需 SDK 就绪）。",
+                "Bundle \"\(bundle.bundleName)\" contains \(bundle.avds.count) emulator template(s) and \(bundle.scenePresets.count) scene preset(s).",
+                language: store.appLanguage
+            ))
+        }
     }
 
     private var sidebar: some View {

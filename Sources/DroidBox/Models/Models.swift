@@ -313,7 +313,7 @@ enum LaunchOption {
     case wipeData
 }
 
-struct AVDHardwareConfig: Equatable {
+struct AVDHardwareConfig: Codable, Equatable {
     var ramMB: Int = 2048
     var vmHeapMB: Int = 256
     var dataPartitionSize: String = "6G"
@@ -322,6 +322,24 @@ struct AVDHardwareConfig: Equatable {
     var cameraBack: String = "virtualscene"
     var cameraFront: String = "emulated"
     var sdCardSize: String = "512M"
+}
+
+struct AVDTemplate: Codable, Equatable, Identifiable {
+    var id: String { name }
+    let name: String
+    let profileId: String
+    let systemImagePath: String
+    let hardwareConfig: AVDHardwareConfig
+    let launchConfig: AVDLaunchConfig
+}
+
+struct DroidBoxBundle: Codable, Equatable, Identifiable {
+    var id: String { "\(bundleName)-\(exportedAt.timeIntervalSince1970)" }
+    var schemaVersion: Int = 1
+    var bundleName: String
+    var exportedAt: Date = Date()
+    var avds: [AVDTemplate]
+    var scenePresets: [DebugScenePreset]
 }
 
 struct AVDLaunchConfig: Codable, Equatable {

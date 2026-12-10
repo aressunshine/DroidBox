@@ -29,7 +29,11 @@ struct DroidBoxApp: App {
                     store.applyNSAppearance()
                 }
                 .onOpenURL { url in
-                    Task { await store.handleIncomingURL(url) }
+                    if url.isFileURL && url.pathExtension.lowercased() == "droidbox" {
+                        store.prepareImportBundle(from: url)
+                    } else {
+                        Task { await store.handleIncomingURL(url) }
+                    }
                 }
         }
         .windowStyle(.titleBar)

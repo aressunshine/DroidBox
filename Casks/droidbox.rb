@@ -1,5 +1,5 @@
 cask "droidbox" do
-  version "1.0.0"
+  version "1.1.0"
   sha256 "REPLACE_WITH_SHA256_FROM_RELEASE"
 
   url "https://github.com/aressunshine/DroidBox/releases/download/v#{version}/DroidBox.dmg"
