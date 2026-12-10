@@ -38,6 +38,14 @@ struct ContentView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
+                    store.showCommandPalette = true
+                } label: {
+                    Label(L10n.pick("命令面板", "Commands", language: store.appLanguage), systemImage: "command")
+                }
+                .keyboardShortcut("k", modifiers: .command)
+                .help(L10n.pick("打开全局命令面板 (⌘K)", "Open Command Palette (⌘K)", language: store.appLanguage))
+
+                Button {
                     store.refreshAll(userInitiated: true)
                 } label: {
                     Label(L10n.pick("刷新", "Refresh", language: store.appLanguage), systemImage: "arrow.clockwise")
@@ -67,6 +75,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.showOnboardingSheet) {
             OnboardingSheet(store: store)
+        }
+        .sheet(isPresented: $store.showCommandPalette) {
+            CommandPaletteSheet(store: store)
         }
         .alert(
             L10n.pick("APK 安装冲突处理", "APK Install Conflict", language: store.appLanguage),

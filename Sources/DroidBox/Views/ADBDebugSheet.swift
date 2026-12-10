@@ -403,6 +403,12 @@ struct ADBDebugSheet: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+
+                            Button(L10n.pick("推送抓包证书...", "Push CA Cert...", language: store.appLanguage)) {
+                                pickCertAndPush()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
                     }
                     .padding(8)
@@ -717,6 +723,12 @@ struct ADBDebugSheet: View {
                             .font(.system(.callout, design: .monospaced))
                             .lineLimit(1)
                         Spacer()
+                        Button(L10n.pick("清数据重启", "Reset & Run", language: store.appLanguage)) {
+                            Task { await store.clearAndRestartApp(packageName: app.packageName, on: target) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
                         Button(L10n.pick("权限", "Perms", language: store.appLanguage)) {
                             permissionsApp = app
                         }
@@ -1081,6 +1093,21 @@ struct ADBDebugSheet: View {
                     await reloadFiles()
                 }
             }
+        }
+    }
+
+    private func pickCertAndPush() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [
+            UTType(filenameExtension: "pem"),
+            UTType(filenameExtension: "cer"),
+            UTType(filenameExtension: "crt"),
+            UTType(filenameExtension: "der")
+        ].compactMap { $0 }
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            Task { await store.installProxyCertificate(url: url, on: target) }
         }
     }
 }

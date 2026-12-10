@@ -62,13 +62,23 @@ struct EmulatorsView: View {
                     let runningCount = store.avds.filter { $0.state.isRunning }.count
                     let connectedCount = runningCount + store.physicalDevices.count
                     if connectedCount > 0 {
-                        Menu("批量操作 (\(connectedCount))") {
-                            Button("向全部在线设备安装 APK...") {
+                        Menu(L10n.pick("批量操作 (\(connectedCount))", "Batch (\(connectedCount))", language: store.appLanguage)) {
+                            Button(L10n.pick("向全部在线设备安装 APK...", "Install APK to All Connected...", language: store.appLanguage)) {
                                 pickAPKForBatchInstall()
+                            }
+                            Button(L10n.pick("全部设备截屏到桌面", "Screenshot All Devices to Desktop", language: store.appLanguage)) {
+                                Task { await store.batchTakeScreenshots() }
+                            }
+                            Divider()
+                            Button(L10n.pick("全部切换深色模式", "Dark Mode on All Devices", language: store.appLanguage)) {
+                                Task { await store.batchSetDarkMode(true) }
+                            }
+                            Button(L10n.pick("全部切换浅色模式", "Light Mode on All Devices", language: store.appLanguage)) {
+                                Task { await store.batchSetDarkMode(false) }
                             }
                             if runningCount > 0 {
                                 Divider()
-                                Button("停止全部运行中模拟器", role: .destructive) {
+                                Button(L10n.pick("停止全部运行中模拟器", "Stop All Running Emulators", language: store.appLanguage), role: .destructive) {
                                     Task { await store.stopAllRunningAVDs() }
                                 }
                             }

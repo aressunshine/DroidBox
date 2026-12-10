@@ -40,6 +40,7 @@ final class DroidBoxStore {
     var showConsoleDrawer: Bool = false
     var showOnboardingSheet: Bool = false
     var showNewAVDSheet: Bool = false
+    var showCommandPalette: Bool = false
 
     var isInitializingEnvironment: Bool = false
     var initializationStepText: String = ""
@@ -1677,7 +1678,48 @@ final class DroidBoxStore {
                 }
             }
         }
-        showToast("已完成向 \(targets.count) 台设备批量安装 APK")
+        showToast(L10n.pick("已完成向 \(targets.count) 台设备批量安装 APK", "Batch installed APK to \(targets.count) devices", language: appLanguage))
+    }
+
+    var allConnectedTargets: [ADBTarget] {
+        avds.compactMap(\.adbTarget) + physicalDevices.map(\.adbTarget)
+    }
+
+    func batchSetDarkMode(_ enabled: Bool) async {
+        let targets = allConnectedTargets
+        guard !targets.isEmpty else {
+            showToast("当前没有已连接的设备")
+            return
+        }
+        let mode = enabled ? "yes" : "no"
+        await withTaskGroup(of: Void.self) { group in
+            for target in targets {
+                group.addTask { @MainActor in
+                    _ = await self.runADB(serial: target.serial, arguments: ["shell", "cmd", "uimode", "night", mode])
+                }
+            }
+        }
+        showToast(L10n.pick(
+            enabled ? "已将 \(targets.count) 台设备切换为深色模式" : "已将 \(targets.count) 台设备切换为浅色模式",
+            enabled ? "Enabled dark mode on \(targets.count) device(s)" : "Disabled dark mode on \(targets.count) device(s)",
+            language: appLanguage
+        ))
+    }
+
+    func batchTakeScreenshots() async {
+        let targets = allConnectedTargets
+        guard !targets.isEmpty else {
+            showToast("当前没有已连接的设备")
+            return
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for target in targets {
+                group.addTask { @MainActor in
+                    await self.takeScreenshot(of: target)
+                }
+            }
+        }
+        showToast(L10n.pick("已完成 \(targets.count) 台设备批量截屏（已保存桌面）", "Saved \(targets.count) screenshots to Desktop", language: appLanguage))
     }
 
     func stopAllRunningAVDs() async {
@@ -2209,6 +2251,30 @@ final class DroidBoxStore {
             showToast("已清除全局代理")
         } else {
             showToast("清除全局代理失败")
+        }
+    }
+
+    func clearAndRestartApp(packageName: String, on target: ADBTarget) async {
+        _ = await runADB(serial: target.serial, arguments: ["shell", "am", "force-stop", packageName])
+        _ = await runADB(serial: target.serial, arguments: ["shell", "pm", "clear", packageName])
+        _ = await runADB(serial: target.serial, arguments: ["shell", "monkey", "-p", packageName, "-c", "android.intent.category.LAUNCHER", "1"])
+        showToast(L10n.pick("已清数据并重启 \(packageName)", "Cleared data & relaunched \(packageName)", language: appLanguage))
+    }
+
+    func installProxyCertificate(url: URL, on target: ADBTarget) async {
+        let pushed = await pushFile(url: url, to: target, directory: "/sdcard/Download")
+        guard pushed else { return }
+        // Launch Android system security/credential installer
+        let res = await runADB(
+            serial: target.serial,
+            arguments: ["shell", "am", "start", "-a", "android.settings.SECURITY_SETTINGS"]
+        )
+        if res?.exitCode == 0 {
+            showToast(L10n.pick(
+                "证书已传至 /sdcard/Download/\(url.lastPathComponent)，请在系统安全设置中安装",
+                "Pushed cert to /sdcard/Download/\(url.lastPathComponent); install in Security settings",
+                language: appLanguage
+            ))
         }
     }
 

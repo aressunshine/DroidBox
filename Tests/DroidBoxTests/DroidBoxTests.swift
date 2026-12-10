@@ -690,4 +690,20 @@ final class DroidBoxStoreMockTests: XCTestCase {
         XCTAssertEqual(launch.httpProxy, "127.0.0.1:9090")
         XCTAssertTrue(launch.noAudio)
     }
+
+    func testResetAndRelaunchAndCertAndBatchDarkMode() async {
+        let target = ADBTarget(serial: "emulator-5554", displayName: "pixel_test", isEmulator: true)
+        await store.clearAndRestartApp(packageName: "com.example.demo", on: target)
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "am", "force-stop", "com.example.demo"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "pm", "clear", "com.example.demo"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "monkey", "-p", "com.example.demo", "-c", "android.intent.category.LAUNCHER", "1"] })
+
+        await store.installProxyCertificate(url: URL(fileURLWithPath: "/tmp/charles.pem"), on: target)
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "push", "/tmp/charles.pem", "/sdcard/Download/charles.pem"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "am", "start", "-a", "android.settings.SECURITY_SETTINGS"] })
+
+        store.physicalDevices = [PhysicalDevice(serial: "R5CT12345AB", model: "Pixel", product: "p", isWireless: false)]
+        await store.batchSetDarkMode(true)
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "R5CT12345AB", "shell", "cmd", "uimode", "night", "yes"] })
+    }
 }
