@@ -269,7 +269,7 @@ final class EnvironmentManager: @unchecked Sendable {
         )
     }
 
-    private func directorySize(at url: URL) -> Int64 {
+    func directorySize(at url: URL) -> Int64 {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return 0 }
         guard let enumerator = fm.enumerator(

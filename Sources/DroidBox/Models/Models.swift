@@ -64,6 +64,7 @@ struct AVDDevice: Identifiable, Equatable {
     let arch: String
     let isTablet: Bool
     var state: AVDRunState = .stopped
+    var diskSizeBytes: Int64 = 0
 }
 
 enum ImageFormFactor: String, CaseIterable, Identifiable {
@@ -149,4 +150,56 @@ enum LaunchOption {
     case coldBoot
     case headless
     case wipeData
+}
+
+struct AVDHardwareConfig: Equatable {
+    var ramMB: Int = 2048
+    var vmHeapMB: Int = 256
+    var dataPartitionSize: String = "6G"
+    var gpuMode: String = "auto"
+    var keyboardEnabled: Bool = true
+    var cameraBack: String = "virtualscene"
+    var cameraFront: String = "emulated"
+    var sdCardSize: String = "512M"
+}
+
+struct AVDLaunchConfig: Codable, Equatable {
+    var httpProxy: String = ""
+    var dnsServer: String = ""
+    var gpuOverride: String = ""
+    var noAudio: Bool = false
+    var noSnapshotLoad: Bool = false
+    var extraArgs: String = ""
+}
+
+struct AVDSnapshot: Identifiable, Equatable {
+    var id: String { tag }
+    let tag: String
+    let sizeText: String
+    let dateText: String
+}
+
+struct InstalledApp: Identifiable, Equatable {
+    var id: String { packageName }
+    let packageName: String
+}
+
+enum LogcatLevel: String, CaseIterable, Identifiable {
+    case verbose = "V"
+    case debug = "D"
+    case info = "I"
+    case warn = "W"
+    case error = "E"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .verbose: return "Verbose"
+        case .debug: return "Debug"
+        case .info: return "Info"
+        case .warn: return "Warn"
+        case .error: return "Error"
+        }
+    }
 }

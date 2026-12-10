@@ -26,10 +26,27 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("在 Finder 中打开") {
-                    store.revealSDKInFinder()
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await store.updateSDKTools() }
+                    } label: {
+                        if store.isUpdatingSDKTools {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("更新中...")
+                            }
+                        } else {
+                            Text("检查更新 SDK")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!store.envStatus.isReady || store.isUpdatingSDKTools)
+
+                    Button("在 Finder 中打开") {
+                        store.revealSDKInFinder()
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
             }
 
             VStack(spacing: 10) {

@@ -16,6 +16,11 @@ let package = Package(
         .executableTarget(
             name: "DroidBox",
             path: "Sources/DroidBox"
+        ),
+        .testTarget(
+            name: "DroidBoxTests",
+            dependencies: ["DroidBox"],
+            path: "Tests/DroidBoxTests"
         )
     ]
 )

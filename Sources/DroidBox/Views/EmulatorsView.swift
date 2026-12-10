@@ -4,16 +4,30 @@ import UniformTypeIdentifiers
 struct EmulatorsView: View {
     @Bindable var store: DroidBoxStore
     @State private var filterRunningOnly = false
+    @State private var searchText = ""
     @State private var targetedAVDName: String?
+    @State private var editingAVD: AVDDevice?
+    @State private var snapshotsAVD: AVDDevice?
+    @State private var debuggingAVD: AVDDevice?
+    @State private var cloningAVD: AVDDevice?
+    @State private var cloneNameInput: String = ""
 
     private var filteredAVDs: [AVDDevice] {
-        filterRunningOnly ? store.avds.filter { $0.state.isRunning } : store.avds
+        let base = filterRunningOnly ? store.avds.filter { $0.state.isRunning } : store.avds
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return base }
+        return base.filter {
+            $0.name.lowercased().contains(q) ||
+            $0.profileName.lowercased().contains(q) ||
+            $0.apiDisplay.lowercased().contains(q) ||
+            $0.arch.lowercased().contains(q)
+        }
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
+                HStack(spacing: 12) {
                     Picker("筛选", selection: $filterRunningOnly) {
                         Text("全部 (\(store.avds.count))").tag(false)
                         Text("运行中").tag(true)
@@ -21,11 +35,16 @@ struct EmulatorsView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 180)
 
+                    TextField("搜索设备名称、API 或架构...", text: $searchText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 240)
+
                     Spacer()
 
-                    Text("提示：可将 .apk 文件直接拖入运行中的设备卡片安装")
+                    Text("提示：可将 .apk 拖入设备卡片安装，或拖入其他文件传至 /sdcard/Download")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
                 if filteredAVDs.isEmpty {
@@ -41,6 +60,33 @@ struct EmulatorsView: View {
             .padding(22)
         }
         .navigationTitle("模拟器")
+        .sheet(item: $editingAVD) { avd in
+            AVDEditSheet(store: store, avd: avd)
+        }
+        .sheet(item: $snapshotsAVD) { avd in
+            AVDSnapshotsSheet(store: store, avd: avd)
+        }
+        .sheet(item: $debuggingAVD) { avd in
+            ADBDebugSheet(store: store, avd: avd)
+        }
+        .alert("克隆模拟器", isPresented: Binding(
+            get: { cloningAVD != nil },
+            set: { if !$0 { cloningAVD = nil } }
+        )) {
+            TextField("新设备名称", text: $cloneNameInput)
+            Button("取消", role: .cancel) { cloningAVD = nil }
+            Button("克隆") {
+                if let source = cloningAVD {
+                    let targetName = cloneNameInput
+                    cloningAVD = nil
+                    Task { await store.cloneAVD(source, newName: targetName) }
+                }
+            }
+        } message: {
+            if let source = cloningAVD {
+                Text("将复制「\(source.name)」的配置与数据为新设备。")
+            }
+        }
     }
 
     private var emptyState: some View {
@@ -81,31 +127,36 @@ struct EmulatorsView: View {
     private func avdCard(_ avd: AVDDevice) -> some View {
         let isDropTarget = targetedAVDName == avd.name
 
-        return HStack(spacing: 16) {
-            deviceThumbnail(avd)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
+                deviceThumbnail(avd)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(avd.name)
-                        .font(.headline)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(avd.name)
+                            .font(.headline)
+                            .lineLimit(1)
 
-                    statusBadge(avd.state)
+                        statusBadge(avd.state)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text(avd.profileName)
+                        Text("·")
+                        Text(avd.apiDisplay)
+                        Text("·")
+                        Text(avd.arch)
+                            .font(.system(.caption, design: .monospaced))
+                        if avd.diskSizeBytes > 0 {
+                            Text("·")
+                            Text(StorageBreakdown.format(avd.diskSizeBytes))
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
 
-                HStack(spacing: 6) {
-                    Text(avd.profileName)
-                    Text("·")
-                    Text(avd.apiDisplay)
-                    Text("·")
-                    Text(avd.arch)
-                        .font(.system(.caption, design: .monospaced))
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-
-            Spacer()
+                Spacer()
 
             HStack(spacing: 8) {
                 if avd.state.isRunning {
@@ -115,12 +166,30 @@ struct EmulatorsView: View {
                     .buttonStyle(.bordered)
 
                     Button {
+                        Task { await store.toggleScreenRecord(for: avd) }
+                    } label: {
+                        let isRecording = store.recordingAVDNames.contains(avd.name)
+                        Image(systemName: isRecording ? "stop.circle.fill" : "record.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(store.recordingAVDNames.contains(avd.name) ? .red : nil)
+                    .help(store.recordingAVDNames.contains(avd.name) ? "停止录屏并保存到桌面" : "开始录屏")
+
+                    Button {
                         Task { await store.takeScreenshot(of: avd) }
                     } label: {
                         Image(systemName: "camera")
                     }
                     .buttonStyle(.bordered)
                     .help("截屏并保存到桌面")
+
+                    Button {
+                        debuggingAVD = avd
+                    } label: {
+                        Image(systemName: "wrench.and.screwdriver")
+                    }
+                    .buttonStyle(.bordered)
+                    .help("ADB 调试工具 (Deep Link / 应用管理 / Logcat)")
 
                     Button("停止") {
                         Task { await store.stopAVD(avd) }
@@ -142,6 +211,28 @@ struct EmulatorsView: View {
                 }
 
                 Menu {
+                    if avd.state.isRunning {
+                        Button("快照管理...") {
+                            snapshotsAVD = avd
+                        }
+                        Button("ADB 调试工具...") {
+                            debuggingAVD = avd
+                        }
+                        Divider()
+                    }
+
+                    Button("硬件配置...") {
+                        editingAVD = avd
+                    }
+
+                    Button("克隆模拟器...") {
+                        cloneNameInput = "\(avd.name)_copy"
+                        cloningAVD = avd
+                    }
+                    .disabled(avd.state.isRunning)
+
+                    Divider()
+
                     Button("无窗口启动 (--headless)") {
                         store.startAVD(avd, option: .headless)
                     }
@@ -149,6 +240,11 @@ struct EmulatorsView: View {
 
                     Button("清除数据启动 (-wipe-data)") {
                         store.startAVD(avd, option: .wipeData)
+                    }
+                    .disabled(avd.state.isRunning)
+
+                    Button("清理用户数据与缓存") {
+                        Task { await store.wipeAVDUserData(avd) }
                     }
                     .disabled(avd.state.isRunning)
 
@@ -164,6 +260,34 @@ struct EmulatorsView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+            }
+            }
+
+            if let errorMsg = store.avdLaunchErrors[avd.name] {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(errorMsg)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("查看日志") {
+                        store.showConsoleDrawer = true
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    Button {
+                        store.avdLaunchErrors.removeValue(forKey: avd.name)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .padding(16)
@@ -238,10 +362,13 @@ struct EmulatorsView: View {
         }
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
             guard let data = item as? Data,
-                  let url = URL(dataRepresentation: data, relativeTo: nil),
-                  url.pathExtension.lowercased() == "apk" else { return }
+                  let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
             Task { @MainActor in
-                await store.installAPK(url: url, on: avd)
+                if url.pathExtension.lowercased() == "apk" {
+                    await store.installAPK(url: url, on: avd)
+                } else {
+                    await store.pushFile(url: url, to: avd)
+                }
             }
         }
         return true

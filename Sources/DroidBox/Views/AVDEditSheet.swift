@@ -1,0 +1,128 @@
+import SwiftUI
+
+struct AVDEditSheet: View {
+    @Bindable var store: DroidBoxStore
+    let avd: AVDDevice
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var config = AVDHardwareConfig()
+    @State private var launchConfig = AVDLaunchConfig()
+
+    private let ramOptions = [1024, 1536, 2048, 3072, 4096, 6144, 8192]
+    private let heapOptions = [128, 256, 512, 768, 1024]
+    private let storageOptions = ["2G", "4G", "6G", "8G", "16G", "32G"]
+    private let sdCardOptions = ["", "256M", "512M", "1024M", "2048M", "4096M"]
+    private let gpuOptions: [(value: String, label: String)] = [
+        ("auto", "自动 (auto)"),
+        ("host", "硬件加速 (host)"),
+        ("swiftshader_indirect", "软件渲染 (swiftshader)"),
+        ("off", "关闭 (off)")
+    ]
+    private let backCameraOptions = ["virtualscene", "emulated", "webcam0", "none"]
+    private let frontCameraOptions = ["emulated", "webcam0", "none"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("硬件配置 · \(avd.name)")
+                        .font(.headline)
+                    Text("修改后需重启模拟器生效")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(.borderless)
+            }
+
+            Form {
+                Section("内存与存储") {
+                    Picker("运行内存 (RAM)", selection: $config.ramMB) {
+                        ForEach(ramOptions, id: \.self) { mb in
+                            Text("\(mb) MB").tag(mb)
+                        }
+                    }
+
+                    Picker("VM Heap 大小", selection: $config.vmHeapMB) {
+                        ForEach(heapOptions, id: \.self) { mb in
+                            Text("\(mb) MB").tag(mb)
+                        }
+                    }
+
+                    Picker("内部存储 (Data)", selection: $config.dataPartitionSize) {
+                        ForEach(storageOptions, id: \.self) { size in
+                            Text(size).tag(size)
+                        }
+                    }
+
+                    Picker("SD 卡容量", selection: $config.sdCardSize) {
+                        ForEach(sdCardOptions, id: \.self) { size in
+                            Text(size.isEmpty ? "不挂载" : size).tag(size)
+                        }
+                    }
+                }
+
+                Section("图形与外设") {
+                    Picker("GPU 渲染模式", selection: $config.gpuMode) {
+                        ForEach(gpuOptions, id: \.value) { opt in
+                            Text(opt.label).tag(opt.value)
+                        }
+                    }
+
+                    Toggle("启用实体键盘输入 (hw.keyboard)", isOn: $config.keyboardEnabled)
+
+                    Picker("后置摄像头", selection: $config.cameraBack) {
+                        ForEach(backCameraOptions, id: \.self) { cam in
+                            Text(cam).tag(cam)
+                        }
+                    }
+
+                    Picker("前置摄像头", selection: $config.cameraFront) {
+                        ForEach(frontCameraOptions, id: \.self) { cam in
+                            Text(cam).tag(cam)
+                        }
+                    }
+                }
+
+                Section("启动参数与网络（按设备保存）") {
+                    TextField("HTTP 代理（如 127.0.0.1:8888）", text: $launchConfig.httpProxy)
+                    TextField("自定义 DNS（如 8.8.8.8）", text: $launchConfig.dnsServer)
+                    Picker("启动 GPU 覆盖 (-gpu)", selection: $launchConfig.gpuOverride) {
+                        Text("跟随硬件配置").tag("")
+                        Text("host").tag("host")
+                        Text("swiftshader_indirect").tag("swiftshader_indirect")
+                        Text("auto").tag("auto")
+                        Text("off").tag("off")
+                    }
+                    Toggle("静音启动 (-no-audio)", isOn: $launchConfig.noAudio)
+                    Toggle("默认冷启动 (-no-snapshot-load)", isOn: $launchConfig.noSnapshotLoad)
+                    TextField("附加启动参数（如 -timezone Asia/Shanghai）", text: $launchConfig.extraArgs)
+                }
+            }
+            .formStyle(.grouped)
+            .frame(height: 440)
+
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+
+                Button("保存配置") {
+                    store.saveLaunchConfig(launchConfig, for: avd.name)
+                    if store.saveAVDConfig(config, for: avd.name) {
+                        dismiss()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+        .onAppear {
+            config = store.loadAVDConfig(for: avd.name)
+            launchConfig = store.loadLaunchConfig(for: avd.name)
+        }
+    }
+}

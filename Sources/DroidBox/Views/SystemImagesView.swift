@@ -129,16 +129,34 @@ struct SystemImagesView: View {
                 Spacer()
 
                 if pkg.isInstalled {
-                    Label("已安装", systemImage: "checkmark.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    HStack(spacing: 8) {
+                        Label("已安装", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+
+                        Button(role: .destructive) {
+                            Task { await store.uninstallSystemImage(pkg) }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.bordered)
+                        .help("卸载此系统镜像以释放磁盘空间")
+                    }
                 } else if pkg.isInstalling {
-                    Text("\(Int(pkg.progress * 100))% 下载中...")
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(Color.accentColor)
+                    HStack(spacing: 8) {
+                        Text("\(Int(pkg.progress * 100))% 下载中...")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(Color.accentColor)
+
+                        Button("取消") {
+                            store.cancelSystemImageInstall(pkg)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 } else {
                     Button("下载安装") {
                         Task { await store.installSystemImage(pkg) }

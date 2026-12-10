@@ -41,10 +41,15 @@ final class DroidBoxStore {
     var initializationProgress: Double = 0
     var creationStatusText: String = ""
     var toastMessage: String?
+    var isUpdatingSDKTools: Bool = false
+    var recordingAVDNames: Set<String> = []
+    var avdLaunchErrors: [String: String] = [:]
 
     private let envManager = EnvironmentManager()
     private let runner = CLIRunner()
     private var launchedProcesses: [String: Process] = [:]
+    private var imageInstallTasks: [String: Task<Void, Never>] = [:]
+    private var screenRecordProcesses: [String: (process: Process, remotePath: String, serial: String, localURL: URL)] = [:]
     private var pollTask: Task<Void, Never>?
 
     var hostArch: String { envManager.hostArch }
@@ -267,7 +272,7 @@ final class DroidBoxStore {
         }
     }
 
-    nonisolated private static func parseAndroidSDKListOutput(
+    nonisolated static func parseAndroidSDKListOutput(
         _ output: String,
         existingInstalling: [SystemImagePackage]
     ) -> [SystemImagePackage] {
@@ -379,21 +384,26 @@ final class DroidBoxStore {
         let runningMap = await fetchRunningEmulatorMap()
 
         var updated: [AVDDevice] = []
+        let avdBaseURL = envManager.avdURL(for: storageMode)
         for name in avdNames {
             let meta = readAVDMetadata(name: name)
             var state: AVDRunState = .stopped
             if let serial = runningMap[name] {
                 state = .running(serial: serial)
+                avdLaunchErrors.removeValue(forKey: name)
             } else if let existing = avds.first(where: { $0.name == name }), case .starting = existing.state {
                 state = .starting
             }
+            let avdFolder = avdBaseURL.appendingPathComponent("\(name).avd", isDirectory: true)
+            let diskBytes = envManager.directorySize(at: avdFolder)
             updated.append(AVDDevice(
                 name: name,
                 profileName: meta.profileName,
                 apiDisplay: meta.apiDisplay,
                 arch: meta.arch,
                 isTablet: meta.isTablet,
-                state: state
+                state: state,
+                diskSizeBytes: diskBytes
             ))
         }
         avds = updated
@@ -657,7 +667,7 @@ final class DroidBoxStore {
         }
     }
 
-    nonisolated private static func parsePercentage(from line: String) -> Double? {
+    nonisolated static func parsePercentage(from line: String) -> Double? {
         guard let range = line.range(of: #"(\d{1,3})%"#, options: .regularExpression) else { return nil }
         let digits = line[range].replacingOccurrences(of: "%", with: "")
         guard let val = Double(digits) else { return nil }
@@ -668,27 +678,131 @@ final class DroidBoxStore {
 
     func installSystemImage(_ pkg: SystemImagePackage) async {
         guard let index = systemImages.firstIndex(where: { $0.id == pkg.id }) else { return }
+        imageInstallTasks[pkg.id]?.cancel()
         systemImages[index].isInstalling = true
         systemImages[index].progress = 0.05
 
-        do {
-            try await installSDKPackages([pkg.packagePath]) { [weak self] pct in
-                guard let self, let idx = self.systemImages.firstIndex(where: { $0.id == pkg.id }) else { return }
-                self.systemImages[idx].progress = max(self.systemImages[idx].progress, pct)
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.installSDKPackages([pkg.packagePath]) { [weak self] pct in
+                    guard let self, let idx = self.systemImages.firstIndex(where: { $0.id == pkg.id }) else { return }
+                    self.systemImages[idx].progress = max(self.systemImages[idx].progress, pct)
+                }
+                if Task.isCancelled { return }
+                if let idx = self.systemImages.firstIndex(where: { $0.id == pkg.id }) {
+                    self.systemImages[idx].isInstalled = true
+                    self.systemImages[idx].progress = 1.0
+                    self.systemImages[idx].isInstalling = false
+                }
+                self.refreshAll()
+                self.showToast("已安装 \(pkg.title)")
+            } catch is CancellationError {
+                if let idx = self.systemImages.firstIndex(where: { $0.id == pkg.id }) {
+                    self.systemImages[idx].isInstalling = false
+                    self.systemImages[idx].progress = 0
+                }
+                self.showToast("已取消下载 \(pkg.title)")
+            } catch {
+                if Task.isCancelled { return }
+                if let idx = self.systemImages.firstIndex(where: { $0.id == pkg.id }) {
+                    self.systemImages[idx].isInstalling = false
+                    self.systemImages[idx].progress = 0
+                }
+                self.showToast("安装镜像失败: \(error.localizedDescription)")
             }
-            if let idx = systemImages.firstIndex(where: { $0.id == pkg.id }) {
-                systemImages[idx].isInstalled = true
-                systemImages[idx].progress = 1.0
-                systemImages[idx].isInstalling = false
+            self.imageInstallTasks.removeValue(forKey: pkg.id)
+        }
+        imageInstallTasks[pkg.id] = task
+        await task.value
+    }
+
+    func cancelSystemImageInstall(_ pkg: SystemImagePackage) {
+        imageInstallTasks[pkg.id]?.cancel()
+        imageInstallTasks.removeValue(forKey: pkg.id)
+        if let idx = systemImages.firstIndex(where: { $0.id == pkg.id }) {
+            systemImages[idx].isInstalling = false
+            systemImages[idx].progress = 0
+        }
+        appendLog("$ 已取消下载镜像 \(pkg.packagePath)")
+    }
+
+    func uninstallSystemImage(_ pkg: SystemImagePackage) async {
+        let env = envManager.buildEnvironment(for: storageMode)
+        var succeeded = false
+
+        if let androidCLI = envManager.androidCLIPath(for: storageMode) {
+            appendLog("$ android sdk uninstall --sdk=\(currentSDKPath) \(pkg.packagePath)")
+            if let res = try? await runner.run(
+                executablePath: androidCLI,
+                arguments: ["sdk", "uninstall", "--sdk=\(currentSDKPath)", pkg.packagePath],
+                environment: env
+            ) {
+                for line in res.combinedOutput.components(separatedBy: .newlines) where !line.isEmpty {
+                    appendLog(line)
+                }
+                if res.exitCode == 0 {
+                    succeeded = true
+                }
             }
-            refreshAll()
-            showToast("已安装 \(pkg.title)")
-        } catch {
+        }
+
+        if !succeeded, let sdkManager = envManager.sdkManagerPath(for: storageMode) {
+            appendLog("$ sdkmanager --uninstall \(pkg.packagePath)")
+            if let res = try? await runner.run(
+                executablePath: sdkManager,
+                arguments: ["--uninstall", "--sdk_root=\(currentSDKPath)", pkg.packagePath],
+                environment: env
+            ) {
+                for line in res.combinedOutput.components(separatedBy: .newlines) where !line.isEmpty {
+                    appendLog(line)
+                }
+                if res.exitCode == 0 {
+                    succeeded = true
+                }
+            }
+        }
+
+        if succeeded {
             if let idx = systemImages.firstIndex(where: { $0.id == pkg.id }) {
-                systemImages[idx].isInstalling = false
+                systemImages[idx].isInstalled = false
                 systemImages[idx].progress = 0
             }
-            showToast("安装镜像失败: \(error.localizedDescription)")
+            refreshAll()
+            showToast("已卸载 \(pkg.title)")
+        } else {
+            showToast("卸载镜像失败，请检查日志")
+        }
+    }
+
+    func updateSDKTools() async {
+        guard !isUpdatingSDKTools else { return }
+        guard let sdkManager = envManager.sdkManagerPath(for: storageMode) else {
+            showToast("未找到 sdkmanager 命令")
+            return
+        }
+        isUpdatingSDKTools = true
+        defer { isUpdatingSDKTools = false }
+
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ sdkmanager --update --sdk_root=\(currentSDKPath)")
+        do {
+            let res = try await runner.run(
+                executablePath: sdkManager,
+                arguments: ["--update", "--sdk_root=\(currentSDKPath)"],
+                environment: env,
+                autoAcceptLicenses: true
+            ) { [weak self] line in
+                Task { @MainActor in self?.appendLog(line) }
+            }
+            refreshAll()
+            if res.exitCode == 0 {
+                showToast("SDK 组件已更新到最新版本")
+            } else {
+                showToast("SDK 更新完成（部分组件可能无更新）")
+            }
+        } catch {
+            showToast("更新 SDK 失败: \(error.localizedDescription)")
         }
     }
 
@@ -765,14 +879,20 @@ final class DroidBoxStore {
     }
 
     func startAVD(_ avd: AVDDevice, option: LaunchOption = .normal) {
+        avdLaunchErrors.removeValue(forKey: avd.name)
+
         guard let emulatorPath = envManager.emulatorPath(for: storageMode) else {
-            showToast("未找到 emulator 可执行文件")
+            let msg = "未找到 emulator 可执行文件，请检查 SDK 环境"
+            avdLaunchErrors[avd.name] = msg
+            showToast(msg)
             return
         }
 
         if let missingSysDir = missingSystemImagePath(for: avd.name) {
             appendLog("错误: 找不到系统镜像目录 \(missingSysDir)")
-            showToast("该模拟器依赖的系统镜像不存在，请先在「系统镜像」中安装或重新创建")
+            let msg = "找不到依赖的系统镜像，请先在「系统镜像」中安装或重新创建。"
+            avdLaunchErrors[avd.name] = msg
+            showToast(msg)
             return
         }
 
@@ -792,8 +912,53 @@ final class DroidBoxStore {
             args.append("-wipe-data")
         }
 
+        let launchConfig = loadLaunchConfig(for: avd.name)
+        let proxy = launchConfig.httpProxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !proxy.isEmpty {
+            args.append(contentsOf: ["-http-proxy", proxy])
+        }
+        let dns = launchConfig.dnsServer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !dns.isEmpty {
+            args.append(contentsOf: ["-dns-server", dns])
+        }
+        let gpu = launchConfig.gpuOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !gpu.isEmpty {
+            args.append(contentsOf: ["-gpu", gpu])
+        }
+        if launchConfig.noAudio {
+            args.append("-no-audio")
+        }
+        if launchConfig.noSnapshotLoad && !args.contains("-no-snapshot-load") {
+            args.append("-no-snapshot-load")
+        }
+        let extra = launchConfig.extraArgs
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        if !extra.isEmpty {
+            args.append(contentsOf: extra)
+        }
+
         let env = envManager.buildEnvironment(for: storageMode)
         appendLog("$ emulator \(args.joined(separator: " "))")
+
+        final class RecentLines: @unchecked Sendable {
+            private let lock = NSLock()
+            private var lines: [String] = []
+            func append(_ line: String) {
+                lock.lock()
+                lines.append(line)
+                if lines.count > 30 { lines.removeFirst(lines.count - 30) }
+                lock.unlock()
+            }
+            func all() -> [String] {
+                lock.lock()
+                let copy = lines
+                lock.unlock()
+                return copy
+            }
+        }
+
+        let recentLines = RecentLines()
 
         do {
             let proc = try runner.launchDetached(
@@ -801,19 +966,97 @@ final class DroidBoxStore {
                 arguments: args,
                 environment: env
             ) { [weak self] line in
+                recentLines.append(line)
                 Task { @MainActor in self?.appendLog(line) }
             }
             launchedProcesses[avd.name] = proc
             Task {
                 try? await Task.sleep(for: .seconds(2))
+                if !proc.isRunning && proc.terminationStatus != 0 {
+                    let diag = Self.diagnoseEmulatorFailure(lines: recentLines.all(), exitCode: proc.terminationStatus)
+                    self.avdLaunchErrors[avd.name] = diag
+                    if let idx = self.avds.firstIndex(where: { $0.name == avd.name }) {
+                        self.avds[idx].state = .stopped
+                    }
+                    self.launchedProcesses.removeValue(forKey: avd.name)
+                    self.showToast("模拟器启动失败，请查看诊断提示")
+                    return
+                }
                 await refreshAVDs()
             }
         } catch {
             if let idx = avds.firstIndex(where: { $0.name == avd.name }) {
                 avds[idx].state = .stopped
             }
-            showToast("启动失败: \(error.localizedDescription)")
+            let msg = "启动失败: \(error.localizedDescription)"
+            avdLaunchErrors[avd.name] = msg
+            showToast(msg)
         }
+    }
+
+    nonisolated static func diagnoseEmulatorFailure(lines: [String], exitCode: Int32) -> String {
+        let joined = lines.joined(separator: "\n").lowercased()
+        if joined.contains("multiple emulator instances") || joined.contains("lock") {
+            return "设备文件被锁定，可能已有实例正在运行或上次未正常退出。"
+        }
+        if joined.contains("hvf") || joined.contains("hypervisor") || joined.contains("haxm") || joined.contains("kvm") {
+            return "虚拟化加速 (HVF) 初始化失败，请检查系统虚拟化权限或镜像架构是否匹配。"
+        }
+        if joined.contains("no space") || joined.contains("enospc") || joined.contains("not enough disk") {
+            return "磁盘空间不足，请清理系统镜像或释放可用存储空间后重试。"
+        }
+        if joined.contains("vulkan") || joined.contains("opengl") || joined.contains("gpu") {
+            return "GPU 渲染初始化失败，建议在「硬件配置」中将 GPU 模式切换为 swiftshader_indirect。"
+        }
+        if let lastError = lines.last(where: {
+            let l = $0.lowercased()
+            return l.contains("error") || l.contains("fatal") || l.contains("panic") || l.contains("failed")
+        }) {
+            return lastError
+        }
+        return "模拟器异常退出 (退出码 \(exitCode))，请展开底部终端日志查看详情。"
+    }
+
+    func loadLaunchConfig(for avdName: String) -> AVDLaunchConfig {
+        let key = "droidbox.launchConfig.\(avdName)"
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let config = try? JSONDecoder().decode(AVDLaunchConfig.self, from: data) else {
+            return AVDLaunchConfig()
+        }
+        return config
+    }
+
+    func saveLaunchConfig(_ config: AVDLaunchConfig, for avdName: String) {
+        let key = "droidbox.launchConfig.\(avdName)"
+        if let data = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    func wipeAVDUserData(_ avd: AVDDevice) async {
+        if avd.state.isRunning {
+            showToast("请先停止模拟器再清理用户数据")
+            return
+        }
+        let fm = FileManager.default
+        let avdFolder = envManager.avdURL(for: storageMode).appendingPathComponent("\(avd.name).avd", isDirectory: true)
+        let targets = [
+            "userdata-qemu.img",
+            "userdata-qemu.img.qcow2",
+            "cache.img",
+            "cache.img.qcow2",
+            "snapshots"
+        ]
+        for item in targets {
+            let url = avdFolder.appendingPathComponent(item)
+            if fm.fileExists(atPath: url.path) {
+                try? fm.removeItem(at: url)
+            }
+        }
+        appendLog("$ 已清理 \(avd.name) 用户数据与缓存")
+        await refreshAVDs()
+        storageBreakdown = envManager.computeStorageBreakdown(for: storageMode)
+        showToast("已清理 \(avd.name) 用户数据（设备保留）")
     }
 
     private func missingSystemImagePath(for avdName: String) -> String? {
@@ -912,6 +1155,372 @@ final class DroidBoxStore {
         } else {
             showToast("截屏失败")
         }
+    }
+
+    // MARK: - AVD Hardware Config & Clone
+
+    private func avdConfigINIURL(for avdName: String) -> URL {
+        envManager.avdURL(for: storageMode)
+            .appendingPathComponent("\(avdName).avd", isDirectory: true)
+            .appendingPathComponent("config.ini")
+    }
+
+    func loadAVDConfig(for avdName: String) -> AVDHardwareConfig {
+        let url = avdConfigINIURL(for: avdName)
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else {
+            return AVDHardwareConfig()
+        }
+        var config = AVDHardwareConfig()
+        for rawLine in content.components(separatedBy: .newlines) {
+            let parts = rawLine.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let key = parts[0].trimmingCharacters(in: .whitespaces)
+            let val = parts[1].trimmingCharacters(in: .whitespaces)
+            switch key {
+            case "hw.ramSize":
+                if let ram = Int(val) { config.ramMB = ram }
+            case "vm.heapSize":
+                if let heap = Int(val) { config.vmHeapMB = heap }
+            case "disk.dataPartition.size":
+                if !val.isEmpty { config.dataPartitionSize = val }
+            case "hw.gpu.mode":
+                if !val.isEmpty { config.gpuMode = val }
+            case "hw.keyboard":
+                config.keyboardEnabled = ["yes", "true", "1"].contains(val.lowercased())
+            case "hw.camera.back":
+                if !val.isEmpty { config.cameraBack = val }
+            case "hw.camera.front":
+                if !val.isEmpty { config.cameraFront = val }
+            case "sdcard.size":
+                config.sdCardSize = val
+            default:
+                break
+            }
+        }
+        return config
+    }
+
+    @discardableResult
+    func saveAVDConfig(_ config: AVDHardwareConfig, for avdName: String) -> Bool {
+        let url = avdConfigINIURL(for: avdName)
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else {
+            showToast("无法读取 \(avdName) 的配置文件")
+            return false
+        }
+
+        let updates: [String: String] = [
+            "hw.ramSize": "\(config.ramMB)",
+            "vm.heapSize": "\(config.vmHeapMB)",
+            "disk.dataPartition.size": config.dataPartitionSize,
+            "hw.gpu.mode": config.gpuMode,
+            "hw.keyboard": config.keyboardEnabled ? "yes" : "no",
+            "hw.camera.back": config.cameraBack,
+            "hw.camera.front": config.cameraFront,
+            "sdcard.size": config.sdCardSize
+        ]
+
+        let updatedContent = Self.updatingINIContent(content, with: updates)
+        do {
+            try updatedContent.write(to: url, atomically: true, encoding: .utf8)
+            appendLog("$ 已保存 \(avdName) 硬件配置 (RAM: \(config.ramMB)MB, GPU: \(config.gpuMode))")
+            showToast("已保存 \(avdName) 配置（重启模拟器后生效）")
+            return true
+        } catch {
+            showToast("保存配置失败: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func cloneAVD(_ source: AVDDevice, newName: String) async {
+        let cleanName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "_")
+        guard !cleanName.isEmpty else { return }
+
+        if avds.contains(where: { $0.name.caseInsensitiveCompare(cleanName) == .orderedSame }) {
+            showToast("已存在同名模拟器「\(cleanName)」")
+            return
+        }
+
+        if source.state.isRunning {
+            showToast("请先停止模拟器再克隆")
+            return
+        }
+
+        let fm = FileManager.default
+        let avdDir = envManager.avdURL(for: storageMode)
+        let srcFolder = avdDir.appendingPathComponent("\(source.name).avd", isDirectory: true)
+        let dstFolder = avdDir.appendingPathComponent("\(cleanName).avd", isDirectory: true)
+        let srcINI = avdDir.appendingPathComponent("\(source.name).ini")
+        let dstINI = avdDir.appendingPathComponent("\(cleanName).ini")
+
+        do {
+            try fm.copyItem(at: srcFolder, to: dstFolder)
+            if fm.fileExists(atPath: srcINI.path),
+               let iniText = try? String(contentsOf: srcINI, encoding: .utf8) {
+                let updatedINI = Self.updatingINIContent(iniText, with: [
+                    "path": dstFolder.path,
+                    "path.rel": "avd/\(cleanName).avd"
+                ])
+                try updatedINI.write(to: dstINI, atomically: true, encoding: .utf8)
+            } else {
+                let fallbackINI = "avd.ini.encoding=UTF-8\npath=\(dstFolder.path)\npath.rel=avd/\(cleanName).avd\ntarget=\(source.apiDisplay)\n"
+                try fallbackINI.write(to: dstINI, atomically: true, encoding: .utf8)
+            }
+
+            let dstConfig = dstFolder.appendingPathComponent("config.ini")
+            if let cfgText = try? String(contentsOf: dstConfig, encoding: .utf8) {
+                let updatedCfg = Self.updatingINIContent(cfgText, with: [
+                    "AvdId": cleanName,
+                    "avd.ini.displayname": cleanName
+                ])
+                try updatedCfg.write(to: dstConfig, atomically: true, encoding: .utf8)
+            }
+
+            appendLog("$ 克隆模拟器 \(source.name) -> \(cleanName)")
+            await refreshAVDs()
+            showToast("已克隆为 \(cleanName)")
+        } catch {
+            try? fm.removeItem(at: dstFolder)
+            try? fm.removeItem(at: dstINI)
+            showToast("克隆失败: \(error.localizedDescription)")
+        }
+    }
+
+    nonisolated static func updatingINIContent(_ content: String, with updates: [String: String]) -> String {
+        var remaining = updates
+        var lines = content.components(separatedBy: .newlines)
+        for i in lines.indices {
+            let parts = lines[i].split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let key = parts[0].trimmingCharacters(in: .whitespaces)
+            if let newVal = remaining.removeValue(forKey: key) {
+                lines[i] = "\(key)=\(newVal)"
+            }
+        }
+        for (key, value) in remaining.sorted(by: { $0.key < $1.key }) {
+            if !value.isEmpty {
+                lines.append("\(key)=\(value)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: - ADB Helpers & Snapshots
+
+    func runADB(serial: String, arguments: [String], logCommand: Bool = true) async -> CLIResult? {
+        guard let adbPath = envManager.adbPath(for: storageMode) else { return nil }
+        let env = envManager.buildEnvironment(for: storageMode)
+        if logCommand {
+            appendLog("$ adb -s \(serial) \(arguments.joined(separator: " "))")
+        }
+        return try? await runner.run(
+            executablePath: adbPath,
+            arguments: ["-s", serial] + arguments,
+            environment: env
+        )
+    }
+
+    func listSnapshots(for avd: AVDDevice) async -> [AVDSnapshot] {
+        guard let serial = avd.state.serial,
+              let res = await runADB(serial: serial, arguments: ["emu", "avd", "snapshot", "list"], logCommand: false),
+              res.exitCode == 0 else {
+            return []
+        }
+
+        var snapshots: [AVDSnapshot] = []
+        for rawLine in res.stdout.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("List of") || line.hasPrefix("ID") || line.hasPrefix("OK") || line.hasPrefix("-") {
+                continue
+            }
+            let cols = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard cols.count >= 2 else { continue }
+            let tag = cols[1]
+            let sizeText = cols.count >= 3 ? cols[2] : "-"
+            let dateText = cols.count >= 5 ? "\(cols[3]) \(cols[4])" : (cols.count >= 4 ? cols[3] : "-")
+            snapshots.append(AVDSnapshot(tag: tag, sizeText: sizeText, dateText: dateText))
+        }
+        return snapshots
+    }
+
+    func saveSnapshot(tag: String, on avd: AVDDevice) async -> Bool {
+        let cleanTag = tag.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: " ", with: "_")
+        guard !cleanTag.isEmpty, let serial = avd.state.serial else { return false }
+        guard let res = await runADB(serial: serial, arguments: ["emu", "avd", "snapshot", "save", cleanTag]),
+              res.exitCode == 0 else {
+            showToast("保存快照失败")
+            return false
+        }
+        showToast("已保存快照「\(cleanTag)」")
+        return true
+    }
+
+    func loadSnapshot(tag: String, on avd: AVDDevice) async -> Bool {
+        guard let serial = avd.state.serial else { return false }
+        guard let res = await runADB(serial: serial, arguments: ["emu", "avd", "snapshot", "load", tag]),
+              res.exitCode == 0 else {
+            showToast("恢复快照失败")
+            return false
+        }
+        showToast("已恢复快照「\(tag)」")
+        return true
+    }
+
+    func deleteSnapshot(tag: String, on avd: AVDDevice) async -> Bool {
+        guard let serial = avd.state.serial else { return false }
+        guard let res = await runADB(serial: serial, arguments: ["emu", "avd", "snapshot", "delete", tag]),
+              res.exitCode == 0 else {
+            showToast("删除快照失败")
+            return false
+        }
+        showToast("已删除快照「\(tag)」")
+        return true
+    }
+
+    // MARK: - ADB Debug Tools (Record, Push, Deep Link, Apps, Logcat)
+
+    func toggleScreenRecord(for avd: AVDDevice) async {
+        if let entry = screenRecordProcesses.removeValue(forKey: avd.name) {
+            recordingAVDNames.remove(avd.name)
+            if entry.process.isRunning {
+                kill(entry.process.processIdentifier, SIGINT)
+                try? await Task.sleep(for: .milliseconds(900))
+            }
+            let pullRes = await runADB(serial: entry.serial, arguments: ["pull", entry.remotePath, entry.localURL.path])
+            _ = await runADB(serial: entry.serial, arguments: ["shell", "rm", "-f", entry.remotePath], logCommand: false)
+            if pullRes?.exitCode == 0 {
+                showToast("录屏已保存到桌面: \(entry.localURL.lastPathComponent)")
+            } else {
+                showToast("导出录屏失败")
+            }
+            return
+        }
+
+        guard let serial = avd.state.serial, let adbPath = envManager.adbPath(for: storageMode) else {
+            showToast("请先启动模拟器")
+            return
+        }
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let stamp = formatter.string(from: Date())
+        let remotePath = "/sdcard/Download/droidbox_rec_\(stamp).mp4"
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let localURL = desktop.appendingPathComponent("DroidBox_\(avd.name)_\(stamp).mp4")
+
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ adb -s \(serial) shell screenrecord \(remotePath)")
+        do {
+            let proc = try runner.launchDetached(
+                executablePath: adbPath,
+                arguments: ["-s", serial, "shell", "screenrecord", remotePath],
+                environment: env
+            ) { [weak self] line in
+                Task { @MainActor in self?.appendLog(line) }
+            }
+            screenRecordProcesses[avd.name] = (proc, remotePath, serial, localURL)
+            recordingAVDNames.insert(avd.name)
+            showToast("开始录屏，再次点击停止并保存")
+        } catch {
+            showToast("启动录屏失败: \(error.localizedDescription)")
+        }
+    }
+
+    func pushFile(url: URL, to avd: AVDDevice) async {
+        guard let serial = avd.state.serial else {
+            showToast("请先启动模拟器再传输文件")
+            return
+        }
+        let remotePath = "/sdcard/Download/\(url.lastPathComponent)"
+        guard let res = await runADB(serial: serial, arguments: ["push", url.path, remotePath]),
+              res.exitCode == 0 else {
+            showToast("文件传输失败: \(url.lastPathComponent)")
+            return
+        }
+        showToast("已传至 \(remotePath)")
+    }
+
+    func openDeepLink(_ uriString: String, on avd: AVDDevice) async {
+        let trimmed = uriString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let serial = avd.state.serial else { return }
+        guard let res = await runADB(
+            serial: serial,
+            arguments: ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", trimmed]
+        ), res.exitCode == 0 else {
+            showToast("拉起 Deep Link 失败")
+            return
+        }
+        showToast("已发送 Deep Link")
+    }
+
+    func listThirdPartyApps(for avd: AVDDevice) async -> [InstalledApp] {
+        guard let serial = avd.state.serial,
+              let res = await runADB(serial: serial, arguments: ["shell", "pm", "list", "packages", "-3"], logCommand: false),
+              res.exitCode == 0 else {
+            return []
+        }
+        return res.stdout
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.hasPrefix("package:") }
+            .map { InstalledApp(packageName: String($0.dropFirst("package:".count))) }
+            .sorted { $0.packageName < $1.packageName }
+    }
+
+    func clearAppData(packageName: String, on avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        guard let res = await runADB(serial: serial, arguments: ["shell", "pm", "clear", packageName]),
+              res.exitCode == 0 else {
+            showToast("清除数据失败: \(packageName)")
+            return
+        }
+        showToast("已清除 \(packageName) 数据")
+    }
+
+    func forceStopApp(packageName: String, on avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        guard let res = await runADB(serial: serial, arguments: ["shell", "am", "force-stop", packageName]),
+              res.exitCode == 0 else {
+            showToast("停止应用失败: \(packageName)")
+            return
+        }
+        showToast("已强行停止 \(packageName)")
+    }
+
+    func uninstallApp(packageName: String, on avd: AVDDevice) async -> Bool {
+        guard let serial = avd.state.serial else { return false }
+        guard let res = await runADB(serial: serial, arguments: ["uninstall", packageName]),
+              res.exitCode == 0 else {
+            showToast("卸载失败: \(packageName)")
+            return false
+        }
+        showToast("已卸载 \(packageName)")
+        return true
+    }
+
+    func startLogcat(
+        for avd: AVDDevice,
+        level: LogcatLevel,
+        onLine: @escaping @MainActor (String) -> Void
+    ) -> Process? {
+        guard let serial = avd.state.serial, let adbPath = envManager.adbPath(for: storageMode) else {
+            return nil
+        }
+        let env = envManager.buildEnvironment(for: storageMode)
+        return try? runner.launchDetached(
+            executablePath: adbPath,
+            arguments: ["-s", serial, "logcat", "-v", "time", "*:\(level.rawValue)"],
+            environment: env
+        ) { line in
+            Task { @MainActor in
+                onLine(line)
+            }
+        }
+    }
+
+    func clearLogcat(for avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        _ = await runADB(serial: serial, arguments: ["logcat", "-c"], logCommand: false)
     }
 
     func revealSDKInFinder() {

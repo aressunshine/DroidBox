@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MenuBarView: View {
     @Bindable var store: DroidBoxStore
@@ -46,6 +47,24 @@ struct MenuBarView: View {
                         Spacer()
 
                         if avd.state.isRunning {
+                            Button {
+                                Task { await store.takeScreenshot(of: avd) }
+                            } label: {
+                                Image(systemName: "camera")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("截屏到桌面")
+
+                            Button {
+                                pickAPKAndInstall(on: avd)
+                            } label: {
+                                Image(systemName: "square.and.arrow.down")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("安装 APK")
+
                             Button("停止") {
                                 Task { await store.stopAVD(avd) }
                             }
@@ -83,6 +102,16 @@ struct MenuBarView: View {
             }
         }
         .padding(12)
-        .frame(width: 280)
+        .frame(width: 310)
+    }
+
+    private func pickAPKAndInstall(on avd: AVDDevice) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            Task { await store.installAPK(url: url, on: avd) }
+        }
     }
 }
