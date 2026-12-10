@@ -25,14 +25,14 @@ struct AVDEditSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("硬件配置 · \(avd.name)")
+                    Text(L10n.pick("硬件配置 · \(avd.name)", "Hardware & Launch Config · \(avd.name)", language: store.appLanguage))
                         .font(.headline)
-                    Text("修改后需重启模拟器生效")
+                    Text(L10n.pick("修改后需重启模拟器生效", "Restart emulator for hardware changes to take effect", language: store.appLanguage))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("关闭") { dismiss() }
+                Button(L10n.pick("关闭", "Close", language: store.appLanguage)) { dismiss() }
                     .buttonStyle(.borderless)
             }
 
@@ -105,10 +105,10 @@ struct AVDEditSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
+                Button(L10n.pick("取消", "Cancel", language: store.appLanguage)) { dismiss() }
                     .keyboardShortcut(.cancelAction)
 
-                Button("保存配置") {
+                Button(L10n.pick("保存配置", "Save", language: store.appLanguage)) {
                     store.saveLaunchConfig(launchConfig, for: avd.name)
                     if store.saveAVDConfig(config, for: avd.name) {
                         dismiss()

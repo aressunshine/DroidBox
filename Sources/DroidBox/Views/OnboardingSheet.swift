@@ -18,14 +18,14 @@ struct OnboardingSheet: View {
                 .frame(width: 42, height: 42)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("初始化 Android 运行环境")
+                    Text(L10n.pick("初始化 Android 运行环境", "Initialize Android Environment", language: store.appLanguage))
                         .font(.headline)
-                    Text("无需安装 Android Studio，自动配置独立工具链")
+                    Text(L10n.pick("无需安装 Android Studio，自动配置独立工具链", "Configure an isolated toolchain without Android Studio", language: store.appLanguage))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(store.isInitializingEnvironment ? "后台运行" : "关闭") {
+                Button(store.isInitializingEnvironment ? L10n.pick("后台运行", "Run in Background", language: store.appLanguage) : L10n.pick("关闭", "Close", language: store.appLanguage)) {
                     dismiss()
                 }
                 .buttonStyle(.borderless)
@@ -96,14 +96,14 @@ struct OnboardingSheet: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                 } else if store.envStatus.isReady {
-                    Button("完成") {
+                    Button(L10n.pick("完成", "Done", language: store.appLanguage)) {
                         dismiss()
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                 } else {
                     if store.envStatus.detectedStandardSDK && store.storageMode == .isolated {
-                        Button("复用已有 SDK") {
+                        Button(L10n.pick("复用已有 SDK", "Use Existing SDK", language: store.appLanguage)) {
                             store.setStorageMode(.standardExisting)
                             if store.envStatus.isReady {
                                 dismiss()

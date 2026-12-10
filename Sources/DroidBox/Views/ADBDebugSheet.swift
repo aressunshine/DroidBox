@@ -15,12 +15,24 @@ struct ADBDebugSheet: View {
         case apps = "应用管理"
         case logcat = "Logcat"
         var id: String { rawValue }
+
+        var localizedTitle: String {
+            switch self {
+            case .tools: return L10n.pick("快捷工具", "Tools")
+            case .simulation: return L10n.pick("状态与调试", "Simulate")
+            case .files: return L10n.pick("文件浏览", "Files")
+            case .apps: return L10n.pick("应用管理", "Apps")
+            case .logcat: return "Logcat"
+            }
+        }
     }
 
     @State private var selectedTab: DebugTab = .tools
 
     // Tools state
     @State private var deepLinkURI: String = "https://"
+    @State private var inputText: String = ""
+    @State private var foregroundActivity: String = ""
 
     // Simulation & Dev options state
     @State private var fontScale: Double = 1.0
@@ -32,6 +44,9 @@ struct ADBDebugSheet: View {
     @State private var batteryLevel: Double = 85
     @State private var isCharging: Bool = true
     @State private var dynamicProxy: String = "127.0.0.1:8888"
+    @State private var darkModeEnabled: Bool = false
+    @State private var presets: [DebugScenePreset] = []
+    @State private var newPresetName: String = ""
 
     // File browser state
     @State private var currentRemotePath: String = "/sdcard"
@@ -66,16 +81,16 @@ struct ADBDebugSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("ADB 调试工具 · \(target.displayName)")
+                    Text(L10n.pick("ADB 调试工具 · \(target.displayName)", "ADB Debug Tools · \(target.displayName)", language: store.appLanguage))
                         .font(.headline)
-                    Text("\(target.serial) · \(target.isEmulator ? "模拟器" : "真机")")
+                    Text("\(target.serial) · \(target.isEmulator ? L10n.pick("模拟器", "Emulator", language: store.appLanguage) : L10n.pick("真机", "Device", language: store.appLanguage))")
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Picker("", selection: $selectedTab) {
                     ForEach(DebugTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                        Text(tab.localizedTitle).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -89,9 +104,9 @@ struct ADBDebugSheet: View {
                         Image(systemName: "macwindow.badge.plus")
                     }
                     .buttonStyle(.bordered)
-                    .help("在独立窗口中打开")
+                    .help(L10n.pick("在独立窗口中打开", "Open in Standalone Window", language: store.appLanguage))
 
-                    Button("关闭") { dismiss() }
+                    Button(L10n.pick("关闭", "Close", language: store.appLanguage)) { dismiss() }
                         .buttonStyle(.borderless)
                 }
             }
@@ -146,14 +161,14 @@ struct ADBDebugSheet: View {
                     Button {
                         pickFileAndPush(to: "/sdcard/Download")
                     } label: {
-                        Label("推送文件到 /sdcard/Download", systemImage: "doc.badge.plus")
+                        Label("推送文件", systemImage: "doc.badge.plus")
                     }
                     .buttonStyle(.bordered)
 
                     Button {
                         Task { await store.takeScreenshot(of: target) }
                     } label: {
-                        Label("截屏到桌面", systemImage: "camera")
+                        Label("截屏", systemImage: "camera")
                     }
                     .buttonStyle(.bordered)
 
@@ -161,10 +176,81 @@ struct ADBDebugSheet: View {
                         Task { await store.toggleScreenRecord(for: target) }
                     } label: {
                         let recording = store.recordingSerials.contains(target.serial)
-                        Label(recording ? "停止录屏" : "开始录屏", systemImage: recording ? "stop.circle.fill" : "record.circle")
+                        Label(recording ? "停止录屏" : "录屏", systemImage: recording ? "stop.circle.fill" : "record.circle")
                     }
                     .buttonStyle(.bordered)
                     .tint(store.recordingSerials.contains(target.serial) ? .red : nil)
+
+                    Button {
+                        Task { await store.exportBugreport(for: target) }
+                    } label: {
+                        Label("导出 Bugreport", systemImage: "ladybug")
+                    }
+                    .buttonStyle(.bordered)
+
+                    Menu {
+                        Button("常规重启") {
+                            Task { await store.rebootDevice(target) }
+                        }
+                        Button("重启到 Recovery") {
+                            Task { await store.rebootDevice(target, mode: "recovery") }
+                        }
+                        Button("重启到 Bootloader") {
+                            Task { await store.rebootDevice(target, mode: "bootloader") }
+                        }
+                    } label: {
+                        Label("重启设备", systemImage: "arrow.trianglehead.2.counterclockwise")
+                    }
+                    .menuStyle(.borderedButton)
+                    .fixedSize()
+                }
+                .padding(8)
+            }
+
+            GroupBox("文本快捷输入（Mac → 设备）") {
+                HStack(spacing: 8) {
+                    TextField("输入要发送到当前焦点输入框的文本...", text: $inputText)
+                        .textFieldStyle(.roundedBorder)
+                    Button("发送") {
+                        let text = inputText
+                        Task { await store.sendText(text, to: target) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(inputText.isEmpty)
+
+                    Button("发送 Mac 剪贴板") {
+                        if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
+                            Task { await store.sendText(clip, to: target) }
+                        } else {
+                            store.showToast("Mac 剪贴板为空")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(8)
+            }
+
+            GroupBox("当前前台 Activity") {
+                HStack(spacing: 8) {
+                    Button("获取前台 Activity") {
+                        Task {
+                            if let activity = await store.getForegroundActivity(for: target) {
+                                foregroundActivity = activity
+                            } else {
+                                foregroundActivity = "未检测到前台 Activity"
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+
+                    Text(foregroundActivity.isEmpty ? "点击左侧按钮读取" : foregroundActivity)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(foregroundActivity.isEmpty ? .secondary : .primary)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Spacer()
                 }
                 .padding(8)
             }
@@ -188,6 +274,72 @@ struct ADBDebugSheet: View {
     private var simulationTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                GroupBox("调试场景预设") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            TextField("输入预设名称（如 弱网低电量夜间）", text: $newPresetName)
+                                .textFieldStyle(.roundedBorder)
+                            Button("保存当前状态为预设") {
+                                let name = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !name.isEmpty else { return }
+                                let preset = DebugScenePreset(
+                                    name: name,
+                                    darkMode: darkModeEnabled,
+                                    fontScale: fontScale,
+                                    networkSpeed: networkSpeed,
+                                    batteryLevel: Int(batteryLevel),
+                                    isCharging: isCharging,
+                                    httpProxy: dynamicProxy,
+                                    mockLatitude: mockLat,
+                                    mockLongitude: mockLon
+                                )
+                                presets.append(preset)
+                                store.saveScenePresets(presets)
+                                newPresetName = ""
+                                store.showToast("已保存预设「\(name)」")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+
+                        if !presets.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(presets) { preset in
+                                        HStack(spacing: 4) {
+                                            Button(preset.name) {
+                                                darkModeEnabled = preset.darkMode
+                                                fontScale = preset.fontScale
+                                                networkSpeed = preset.networkSpeed
+                                                batteryLevel = Double(preset.batteryLevel)
+                                                isCharging = preset.isCharging
+                                                dynamicProxy = preset.httpProxy
+                                                if !preset.mockLatitude.isEmpty { mockLat = preset.mockLatitude }
+                                                if !preset.mockLongitude.isEmpty { mockLon = preset.mockLongitude }
+                                                Task { await store.applyScenePreset(preset, on: target) }
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+
+                                            Button {
+                                                presets.removeAll { $0.id == preset.id }
+                                                store.saveScenePresets(presets)
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+
                 GroupBox("开发者选项与动态全局代理") {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
@@ -243,6 +395,7 @@ struct ADBDebugSheet: View {
                         Text("深色模式:")
                             .font(.caption.weight(.medium))
                         Button("开启深色") {
+                            darkModeEnabled = true
                             Task {
                                 let res = await store.runADB(serial: target.serial, arguments: ["shell", "cmd", "uimode", "night", "yes"])
                                 store.showToast(res?.exitCode == 0 ? "已开启深色模式" : "切换深色模式失败")
@@ -252,6 +405,7 @@ struct ADBDebugSheet: View {
                         .controlSize(.small)
 
                         Button("切换浅色") {
+                            darkModeEnabled = false
                             Task {
                                 let res = await store.runADB(serial: target.serial, arguments: ["shell", "cmd", "uimode", "night", "no"])
                                 store.showToast(res?.exitCode == 0 ? "已关闭深色模式" : "切换深色模式失败")
@@ -383,6 +537,9 @@ struct ADBDebugSheet: View {
                     .padding(8)
                 }
             }
+        }
+        .onAppear {
+            presets = store.loadScenePresets()
         }
     }
 
@@ -542,6 +699,24 @@ struct ADBDebugSheet: View {
                             .font(.system(.callout, design: .monospaced))
                             .lineLimit(1)
                         Spacer()
+                        Button("版本") {
+                            Task {
+                                if let info = await store.getAppVersionInfo(packageName: app.packageName, on: target) {
+                                    store.showToast("\(app.packageName): \(info)")
+                                } else {
+                                    store.showToast("未获取到版本信息")
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button("导出 APK") {
+                            Task { await store.exportAPK(packageName: app.packageName, on: target) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
                         Button("强行停止") {
                             Task {
                                 let res = await store.runADB(serial: target.serial, arguments: ["shell", "am", "force-stop", app.packageName])

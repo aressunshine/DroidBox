@@ -14,9 +14,9 @@ struct AVDSnapshotsSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("快照管理 · \(avd.name)")
+                    Text(L10n.pick("快照管理 · \(avd.name)", "Snapshots · \(avd.name)", language: store.appLanguage))
                         .font(.headline)
-                    Text("保存当前系统与数据状态，随时一键回滚")
+                    Text(L10n.pick("保存当前系统与数据状态，随时一键回滚", "Save and restore device state snapshots", language: store.appLanguage))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -29,7 +29,7 @@ struct AVDSnapshotsSheet: View {
                 .buttonStyle(.bordered)
                 .disabled(isLoading || isBusy)
 
-                Button("关闭") { dismiss() }
+                Button(L10n.pick("关闭", "Close", language: store.appLanguage)) { dismiss() }
                     .buttonStyle(.borderless)
             }
 

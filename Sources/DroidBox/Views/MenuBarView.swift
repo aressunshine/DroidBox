@@ -5,12 +5,34 @@ struct MenuBarView: View {
     @Bindable var store: DroidBoxStore
     @Environment(\.openWindow) private var openWindow
 
+    private var displayedAVDs: [AVDDevice] {
+        let base = store.menuBarFavoritesOnly
+            ? store.avds.filter { store.isFavoriteAVD($0.name) }
+            : store.avds
+        return base.sorted { lhs, rhs in
+            let lFav = store.isFavoriteAVD(lhs.name)
+            let rFav = store.isFavoriteAVD(rhs.name)
+            if lFav != rFav { return lFav && !rFav }
+            return false
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("DroidBox 快捷启动")
+                Text(L10n.pick("DroidBox 快捷启动", "DroidBox Quick Launch", language: store.appLanguage))
                     .font(.caption.weight(.semibold))
                 Spacer()
+                Button {
+                    store.setMenuBarFavoritesOnly(!store.menuBarFavoritesOnly)
+                } label: {
+                    Image(systemName: store.menuBarFavoritesOnly ? "star.fill" : "star")
+                        .font(.caption)
+                        .foregroundStyle(store.menuBarFavoritesOnly ? .yellow : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(store.menuBarFavoritesOnly ? "当前仅显示收藏设备，点击显示全部" : "只显示收藏设备")
+
                 Button {
                     store.refreshAll()
                 } label: {
@@ -22,14 +44,14 @@ struct MenuBarView: View {
 
             Divider()
 
-            if store.avds.isEmpty {
-                Text("暂无模拟器")
+            if displayedAVDs.isEmpty {
+                Text(store.menuBarFavoritesOnly ? "暂无收藏模拟器" : "暂无模拟器")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 12)
             } else {
-                ForEach(store.avds) { avd in
+                ForEach(displayedAVDs) { avd in
                     HStack(spacing: 8) {
                         Circle()
                             .fill(avd.state.isRunning ? Color.green : Color.secondary.opacity(0.4))
@@ -84,7 +106,7 @@ struct MenuBarView: View {
             Divider()
 
             HStack {
-                Button("打开主窗口") {
+                Button(L10n.pick("打开主窗口", "Open Main Window", language: store.appLanguage)) {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                 }
@@ -93,7 +115,7 @@ struct MenuBarView: View {
 
                 Spacer()
 
-                Button("退出") {
+                Button(L10n.pick("退出", "Quit", language: store.appLanguage)) {
                     NSApp.terminate(nil)
                 }
                 .buttonStyle(.borderless)

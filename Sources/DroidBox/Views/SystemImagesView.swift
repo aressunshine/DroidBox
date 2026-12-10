@@ -75,7 +75,7 @@ struct SystemImagesView: View {
             }
             .padding(22)
         }
-        .navigationTitle("系统镜像")
+        .navigationTitle(L10n.pick("系统镜像", "System Images", language: store.appLanguage))
     }
 
     private var missingCLIBanner: some View {
@@ -130,7 +130,7 @@ struct SystemImagesView: View {
 
                 if pkg.isInstalled {
                     HStack(spacing: 8) {
-                        Label("已安装", systemImage: "checkmark.circle.fill")
+                        Label(L10n.pick("已安装", "Installed", language: store.appLanguage), systemImage: "checkmark.circle.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.green)
                             .padding(.horizontal, 10)
@@ -143,22 +143,22 @@ struct SystemImagesView: View {
                             Image(systemName: "trash")
                         }
                         .buttonStyle(.bordered)
-                        .help("卸载此系统镜像以释放磁盘空间")
+                        .help(L10n.pick("卸载此系统镜像以释放磁盘空间", "Uninstall this image to free disk space", language: store.appLanguage))
                     }
                 } else if pkg.isInstalling {
                     HStack(spacing: 8) {
-                        Text("\(Int(pkg.progress * 100))% 下载中...")
+                        Text(L10n.pick("\(Int(pkg.progress * 100))% 下载中...", "\(Int(pkg.progress * 100))% Downloading...", language: store.appLanguage))
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(Color.accentColor)
 
-                        Button("取消") {
+                        Button(L10n.pick("取消", "Cancel", language: store.appLanguage)) {
                             store.cancelSystemImageInstall(pkg)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
                 } else {
-                    Button("下载安装") {
+                    Button(L10n.pick("下载安装", "Install", language: store.appLanguage)) {
                         Task { await store.installSystemImage(pkg) }
                     }
                     .buttonStyle(.borderedProminent)

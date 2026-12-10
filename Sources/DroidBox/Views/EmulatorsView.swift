@@ -19,12 +19,17 @@ struct EmulatorsView: View {
     private var filteredAVDs: [AVDDevice] {
         let base = filterRunningOnly ? store.avds.filter { $0.state.isRunning } : store.avds
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return base }
-        return base.filter {
+        let searched = q.isEmpty ? base : base.filter {
             $0.name.lowercased().contains(q) ||
             $0.profileName.lowercased().contains(q) ||
             $0.apiDisplay.lowercased().contains(q) ||
             $0.arch.lowercased().contains(q)
+        }
+        return searched.sorted { lhs, rhs in
+            let lFav = store.isFavoriteAVD(lhs.name)
+            let rFav = store.isFavoriteAVD(rhs.name)
+            if lFav != rFav { return lFav && !rFav }
+            return false
         }
     }
 
@@ -32,14 +37,14 @@ struct EmulatorsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 12) {
-                    Picker("筛选", selection: $filterRunningOnly) {
-                        Text("全部 (\(store.avds.count))").tag(false)
-                        Text("运行中").tag(true)
+                    Picker("Filter", selection: $filterRunningOnly) {
+                        Text(L10n.pick("全部 (\(store.avds.count))", "All (\(store.avds.count))", language: store.appLanguage)).tag(false)
+                        Text(L10n.pick("运行中", "Running", language: store.appLanguage)).tag(true)
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 180)
 
-                    TextField("搜索设备名称、API 或架构...", text: $searchText)
+                    TextField(L10n.pick("搜索设备名称、API 或架构...", "Search name, API, or arch...", language: store.appLanguage), text: $searchText)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 220)
 
@@ -48,21 +53,24 @@ struct EmulatorsView: View {
                     Button {
                         showWirelessSheet = true
                     } label: {
-                        Label("无线连接", systemImage: "wifi")
+                        Label(L10n.pick("无线连接", "Wireless ADB", language: store.appLanguage), systemImage: "wifi")
                     }
                     .buttonStyle(.bordered)
                     .disabled(!store.envStatus.hasPlatformTools)
                     .help("通过 Wi-Fi 配对并连接 Android 真机")
 
                     let runningCount = store.avds.filter { $0.state.isRunning }.count
-                    if runningCount > 0 {
-                        Menu("批量操作 (\(runningCount))") {
-                            Button("向全部运行中设备安装 APK...") {
+                    let connectedCount = runningCount + store.physicalDevices.count
+                    if connectedCount > 0 {
+                        Menu("批量操作 (\(connectedCount))") {
+                            Button("向全部在线设备安装 APK...") {
                                 pickAPKForBatchInstall()
                             }
-                            Divider()
-                            Button("停止全部运行中设备", role: .destructive) {
-                                Task { await store.stopAllRunningAVDs() }
+                            if runningCount > 0 {
+                                Divider()
+                                Button("停止全部运行中模拟器", role: .destructive) {
+                                    Task { await store.stopAllRunningAVDs() }
+                                }
                             }
                         }
                         .menuStyle(.borderedButton)
@@ -71,13 +79,19 @@ struct EmulatorsView: View {
                 }
 
                 if !store.physicalDevices.isEmpty {
+                    let sortedPhysical = store.physicalDevices.sorted { lhs, rhs in
+                        let lFav = store.isFavoriteAVD(lhs.serial)
+                        let rFav = store.isFavoriteAVD(rhs.serial)
+                        if lFav != rFav { return lFav && !rFav }
+                        return false
+                    }
                     VStack(alignment: .leading, spacing: 10) {
                         Text("已连接真机 (\(store.physicalDevices.count))")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
 
                         LazyVStack(spacing: 10) {
-                            ForEach(store.physicalDevices) { device in
+                            ForEach(sortedPhysical) { device in
                                 physicalDeviceCard(device)
                             }
                         }
@@ -103,7 +117,7 @@ struct EmulatorsView: View {
             }
             .padding(22)
         }
-        .navigationTitle("模拟器")
+        .navigationTitle(L10n.pick("模拟器", "Emulators", language: store.appLanguage))
         .sheet(item: $editingAVD) { avd in
             AVDEditSheet(store: store, avd: avd)
         }
@@ -180,6 +194,16 @@ struct EmulatorsView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
+                        Button {
+                            store.toggleFavoriteAVD(avd.name)
+                        } label: {
+                            Image(systemName: store.isFavoriteAVD(avd.name) ? "star.fill" : "star")
+                                .font(.caption)
+                                .foregroundStyle(store.isFavoriteAVD(avd.name) ? .yellow : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(store.isFavoriteAVD(avd.name) ? "取消收藏" : "收藏置顶")
+
                         Text(avd.name)
                             .font(.headline)
                             .lineLimit(1)
@@ -207,7 +231,7 @@ struct EmulatorsView: View {
 
             HStack(spacing: 8) {
                 if avd.state.isRunning {
-                    Button("安装 APK") {
+                    Button(L10n.pick("安装 APK", "Install APK", language: store.appLanguage)) {
                         pickAPKAndInstall(on: avd)
                     }
                     .buttonStyle(.bordered)
@@ -238,19 +262,19 @@ struct EmulatorsView: View {
                     .buttonStyle(.bordered)
                     .help("ADB 调试工具 (Deep Link / 文件 / 应用 / Logcat)")
 
-                    Button("停止") {
+                    Button(L10n.pick("停止", "Stop", language: store.appLanguage)) {
                         Task { await store.stopAVD(avd) }
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
                 } else {
-                    Button("冷启动") {
+                    Button(L10n.pick("冷启动", "Cold Boot", language: store.appLanguage)) {
                         store.startAVD(avd, option: .coldBoot)
                     }
                     .buttonStyle(.bordered)
                     .disabled(avd.state == .starting)
 
-                    Button(avd.state == .starting ? "启动中..." : "启动") {
+                    Button(avd.state == .starting ? L10n.pick("启动中...", "Starting...", language: store.appLanguage) : L10n.pick("启动", "Start", language: store.appLanguage)) {
                         store.startAVD(avd, option: .normal)
                     }
                     .buttonStyle(.borderedProminent)
@@ -431,6 +455,16 @@ struct EmulatorsView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
+                    Button {
+                        store.toggleFavoriteAVD(device.serial)
+                    } label: {
+                        Image(systemName: store.isFavoriteAVD(device.serial) ? "star.fill" : "star")
+                            .font(.caption)
+                            .foregroundStyle(store.isFavoriteAVD(device.serial) ? .yellow : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.isFavoriteAVD(device.serial) ? "取消收藏" : "收藏置顶")
+
                     Text(device.displayName)
                         .font(.headline)
                         .lineLimit(1)
@@ -451,7 +485,15 @@ struct EmulatorsView: View {
             Spacer()
 
             HStack(spacing: 8) {
-                Button("安装 APK") {
+                Button(L10n.pick("投屏", "Mirror", language: store.appLanguage)) {
+                    store.mirrorDeviceWithScrcpy(target)
+                }
+                .buttonStyle(.borderedProminent)
+                .help(store.hasScrcpy
+                      ? L10n.pick("使用 scrcpy 投屏到 Mac", "Mirror screen via scrcpy", language: store.appLanguage)
+                      : L10n.pick("需安装 scrcpy (brew install scrcpy)", "Requires scrcpy (brew install scrcpy)", language: store.appLanguage))
+
+                Button(L10n.pick("安装 APK", "Install APK", language: store.appLanguage)) {
                     let panel = NSOpenPanel()
                     panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
                     panel.allowsMultipleSelection = false

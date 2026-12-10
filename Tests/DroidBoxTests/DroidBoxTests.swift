@@ -178,6 +178,66 @@ final class DroidBoxTests: XCTestCase {
         XCTAssertFalse(DroidBoxStore.isNewerVersion("1.0.0", than: "1.0.0"))
         XCTAssertFalse(DroidBoxStore.isNewerVersion("v0.9.9", than: "1.0.0"))
     }
+
+    func testParseForegroundActivityAndAPKPath() {
+        let dumpsys = """
+        WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+          Display: mDisplayId=0
+          mCurrentFocus=Window{a1b2c3d u0 com.example.app/com.example.app.MainActivity}
+        """
+        XCTAssertEqual(
+            DroidBoxStore.parseForegroundActivity(from: dumpsys),
+            "com.example.app/com.example.app.MainActivity"
+        )
+
+        let pmPath = "package:/data/app/~~abc/com.example.app-xyz/base.apk\npackage:/data/app/~~abc/split_config.arm64_v8a.apk\n"
+        XCTAssertEqual(
+            DroidBoxStore.parseAPKPath(from: pmPath),
+            "/data/app/~~abc/com.example.app-xyz/base.apk"
+        )
+    }
+
+    func testDebugScenePresetCodableRoundTrip() throws {
+        let preset = DebugScenePreset(
+            name: "弱网夜间",
+            darkMode: true,
+            fontScale: 1.15,
+            networkSpeed: "edge",
+            batteryLevel: 15,
+            isCharging: false,
+            httpProxy: "127.0.0.1:8888",
+            mockLatitude: "31.2304",
+            mockLongitude: "121.4737"
+        )
+        let data = try JSONEncoder().encode([preset])
+        let decoded = try JSONDecoder().decode([DebugScenePreset].self, from: data)
+        XCTAssertEqual(decoded, [preset])
+    }
+
+    func testParseIncomingURL() {
+        XCTAssertEqual(
+            DroidBoxStore.parseIncomingURL(URL(string: "droidbox://start?avd=pixel_35&option=cold")!),
+            .start(avdName: "pixel_35", option: .coldBoot)
+        )
+        XCTAssertEqual(
+            DroidBoxStore.parseIncomingURL(URL(string: "droidbox://stop?avd=pixel_35")!),
+            .stop(avdName: "pixel_35")
+        )
+        XCTAssertEqual(
+            DroidBoxStore.parseIncomingURL(URL(string: "droidbox://install?path=/tmp/app.apk&avd=pixel_35")!),
+            .install(path: "/tmp/app.apk", avdName: "pixel_35")
+        )
+        XCTAssertEqual(
+            DroidBoxStore.parseIncomingURL(URL(string: "droidbox://connect?host=192.168.1.20:5555")!),
+            .connect(hostPort: "192.168.1.20:5555")
+        )
+        XCTAssertEqual(
+            DroidBoxStore.parseIncomingURL(URL(string: "droidbox://refresh")!),
+            .refresh
+        )
+        XCTAssertNil(DroidBoxStore.parseIncomingURL(URL(string: "https://example.com")!))
+        XCTAssertNil(DroidBoxStore.parseIncomingURL(URL(string: "droidbox://start")!))
+    }
 }
 
 final class MockCLIRunner: CLIRunning, @unchecked Sendable {
@@ -190,6 +250,16 @@ final class MockCLIRunner: CLIRunning, @unchecked Sendable {
     private(set) var calls: [RecordedCall] = []
     var handler: (@Sendable (String, [String]) -> CLIResult)?
 
+    private func recordAndGetHandler(
+        executablePath: String,
+        arguments: [String]
+    ) -> (@Sendable (String, [String]) -> CLIResult)? {
+        lock.withLock {
+            calls.append(RecordedCall(executablePath: executablePath, arguments: arguments))
+            return handler
+        }
+    }
+
     func run(
         executablePath: String,
         arguments: [String],
@@ -197,10 +267,7 @@ final class MockCLIRunner: CLIRunning, @unchecked Sendable {
         autoAcceptLicenses: Bool,
         onOutputLine: (@Sendable (String) -> Void)?
     ) async throws -> CLIResult {
-        lock.lock()
-        calls.append(RecordedCall(executablePath: executablePath, arguments: arguments))
-        let h = handler
-        lock.unlock()
+        let h = recordAndGetHandler(executablePath: executablePath, arguments: arguments)
 
         let result = h?(executablePath, arguments) ?? CLIResult(exitCode: 0, stdout: "", stderr: "")
         if !result.stdout.isEmpty {
@@ -243,6 +310,7 @@ final class DroidBoxStoreMockTests: XCTestCase {
         mockRunner = MockCLIRunner()
         store = DroidBoxStore(runner: mockRunner, startPolling: false)
         store.setStorageMode(.custom(tempSDK.path))
+        try? await Task.sleep(for: .milliseconds(150))
     }
 
     override func tearDown() async throws {
@@ -376,5 +444,99 @@ final class DroidBoxStoreMockTests: XCTestCase {
         XCTAssertTrue(mockRunner.calls.contains {
             $0.arguments == ["-s", "192.168.1.20:5555", "shell", "settings", "put", "global", "http_proxy", ":0"]
         })
+    }
+
+    func testSendTextAndApplyScenePreset() async {
+        let target = ADBTarget(serial: "emulator-5554", displayName: "pixel_test", isEmulator: true)
+        await store.sendText("hello world", to: target)
+        XCTAssertTrue(mockRunner.calls.contains {
+            $0.arguments == ["-s", "emulator-5554", "shell", "input", "text", "hello%sworld"]
+        })
+
+        let preset = DebugScenePreset(
+            name: "测试预设",
+            darkMode: true,
+            fontScale: 1.15,
+            networkSpeed: "lte",
+            batteryLevel: 20,
+            isCharging: false,
+            httpProxy: "127.0.0.1:8888",
+            mockLatitude: "39.9042",
+            mockLongitude: "116.4074"
+        )
+        await store.applyScenePreset(preset, on: target)
+        XCTAssertTrue(mockRunner.calls.contains {
+            $0.arguments == ["-s", "emulator-5554", "shell", "cmd", "uimode", "night", "yes"]
+        })
+        XCTAssertTrue(mockRunner.calls.contains {
+            $0.arguments == ["-s", "emulator-5554", "emu", "network", "speed", "lte"]
+        })
+    }
+
+    func testFavoriteToggleAndURLConnect() async {
+        XCTAssertFalse(store.isFavoriteAVD("fav_test_avd"))
+        store.toggleFavoriteAVD("fav_test_avd")
+        XCTAssertTrue(store.isFavoriteAVD("fav_test_avd"))
+        store.toggleFavoriteAVD("fav_test_avd")
+        XCTAssertFalse(store.isFavoriteAVD("fav_test_avd"))
+
+        await store.handleIncomingURL(URL(string: "droidbox://connect?host=192.168.1.88:5555")!)
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["connect", "192.168.1.88:5555"] })
+    }
+
+    func testAppAppearancePersistence() {
+        store.setAppAppearance(.dark)
+        XCTAssertEqual(store.appAppearance, .dark)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "droidbox.appAppearance"), "dark")
+
+        store.setAppAppearance(.light)
+        XCTAssertEqual(store.appAppearance, .light)
+
+        store.setAppAppearance(.system)
+        XCTAssertEqual(store.appAppearance, .system)
+    }
+
+    func testBugreportRebootAndBatchInstallWithPhysicalDevice() async {
+        store.avds = [
+            AVDDevice(
+                name: "pixel_test",
+                profileName: "Medium Phone",
+                apiDisplay: "API 35",
+                arch: "arm64-v8a",
+                isTablet: false,
+                state: .running(serial: "emulator-5554")
+            )
+        ]
+        let physicalDevice = PhysicalDevice(serial: "R5CT12345AB", model: "SM_S9180", product: "dm3q", isWireless: false)
+        store.physicalDevices = [physicalDevice]
+
+        let apkURL = URL(fileURLWithPath: "/tmp/sample.apk")
+        await store.batchInstallAPKToConnectedDevices(url: apkURL)
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "install", "-r", "/tmp/sample.apk"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "R5CT12345AB", "install", "-r", "/tmp/sample.apk"] })
+
+        let physicalTarget = physicalDevice.adbTarget
+        await store.exportBugreport(for: physicalTarget)
+        XCTAssertTrue(mockRunner.calls.contains {
+            $0.arguments.count >= 4 && $0.arguments[0] == "-s" && $0.arguments[1] == "R5CT12345AB" && $0.arguments[2] == "bugreport"
+        })
+
+        await store.rebootDevice(physicalTarget, mode: "bootloader")
+        XCTAssertTrue(mockRunner.calls.contains {
+            $0.arguments == ["-s", "R5CT12345AB", "reboot", "bootloader"]
+        })
+    }
+
+    func testAppLanguageAndLocalization() {
+        store.setAppLanguage(.en)
+        XCTAssertEqual(store.appLanguage, .en)
+        XCTAssertEqual(L10n.pick("模拟器", "Emulators", language: store.appLanguage), "Emulators")
+
+        store.setAppLanguage(.zhHans)
+        XCTAssertEqual(store.appLanguage, .zhHans)
+        XCTAssertEqual(L10n.pick("模拟器", "Emulators", language: store.appLanguage), "模拟器")
+
+        store.setAppLanguage(.system)
+        XCTAssertEqual(store.appLanguage, .system)
     }
 }

@@ -11,6 +11,10 @@ final class DroidBoxStore {
     var keepEmulatorsAliveOnQuit: Bool = true
     var showMenuBarIcon: Bool = true
     var launchAtLogin: Bool = false
+    var favoriteAVDNames: Set<String> = []
+    var menuBarFavoritesOnly: Bool = false
+    var appAppearance: AppAppearance = .system
+    var appLanguage: AppLanguage = .system
 
     var envStatus: EnvironmentStatus = EnvironmentStatus()
     var storageBreakdown: StorageBreakdown = StorageBreakdown()
@@ -80,6 +84,21 @@ final class DroidBoxStore {
 
     private func loadSavedPreferences() {
         let defaults = UserDefaults.standard
+        if let favs = defaults.stringArray(forKey: "droidbox.favoriteAVDNames") {
+            favoriteAVDNames = Set(favs)
+        }
+        if defaults.object(forKey: "droidbox.menuBarFavoritesOnly") != nil {
+            menuBarFavoritesOnly = defaults.bool(forKey: "droidbox.menuBarFavoritesOnly")
+        }
+        if let rawAppearance = defaults.string(forKey: "droidbox.appAppearance"),
+           let parsed = AppAppearance(rawValue: rawAppearance) {
+            appAppearance = parsed
+        }
+        if let rawLang = defaults.string(forKey: "droidbox.appLanguage"),
+           let parsedLang = AppLanguage(rawValue: rawLang) {
+            appLanguage = parsedLang
+            L10n.currentLanguage = parsedLang
+        }
         if let savedMode = defaults.string(forKey: "DroidBox.sdkMode") {
             switch savedMode {
             case "standard":
@@ -1565,20 +1584,25 @@ final class DroidBoxStore {
     }
 
     func batchInstallAPKToRunningDevices(url: URL) async {
-        let running = avds.filter { $0.state.isRunning }
-        guard !running.isEmpty else {
-            showToast("当前没有正在运行的模拟器")
+        await batchInstallAPKToConnectedDevices(url: url)
+    }
+
+    func batchInstallAPKToConnectedDevices(url: URL) async {
+        var targets: [ADBTarget] = avds.compactMap(\.adbTarget)
+        targets.append(contentsOf: physicalDevices.map(\.adbTarget))
+        guard !targets.isEmpty else {
+            showToast("当前没有已连接的设备")
             return
         }
-        showToast("正在向 \(running.count) 台设备安装 \(url.lastPathComponent)...")
+        showToast("正在向 \(targets.count) 台设备安装 \(url.lastPathComponent)...")
         await withTaskGroup(of: Void.self) { group in
-            for avd in running {
+            for target in targets {
                 group.addTask { @MainActor in
-                    await self.installAPK(url: url, on: avd)
+                    await self.installAPK(url: url, on: target)
                 }
             }
         }
-        showToast("已完成向 \(running.count) 台设备批量安装 APK")
+        showToast("已完成向 \(targets.count) 台设备批量安装 APK")
     }
 
     func stopAllRunningAVDs() async {
@@ -1937,6 +1961,335 @@ final class DroidBoxStore {
             showToast("已清除全局代理")
         } else {
             showToast("清除全局代理失败")
+        }
+    }
+
+    func exportBugreport(for target: ADBTarget) async {
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let safeName = target.displayName.replacingOccurrences(of: " ", with: "_")
+        let outURL = desktop.appendingPathComponent("DroidBox_\(safeName)_bugreport_\(formatter.string(from: Date())).zip")
+        showToast("正在生成 Bugreport（可能需要数十秒）...")
+        if let res = await runADB(serial: target.serial, arguments: ["bugreport", outURL.path]),
+           res.exitCode == 0 {
+            showToast("Bugreport 已保存到桌面: \(outURL.lastPathComponent)")
+        } else {
+            showToast("导出 Bugreport 失败")
+        }
+    }
+
+    func rebootDevice(_ target: ADBTarget, mode: String? = nil) async {
+        let args = mode.map { ["reboot", $0] } ?? ["reboot"]
+        if let res = await runADB(serial: target.serial, arguments: args),
+           res.exitCode == 0 {
+            showToast(L10n.pick("已发送重启指令: \(target.displayName)", "Rebooting \(target.displayName)"))
+            await refreshAVDs()
+        } else {
+            showToast(L10n.pick("重启设备失败", "Failed to reboot device"))
+        }
+    }
+
+    var hasScrcpy: Bool {
+        scrcpyPath() != nil
+    }
+
+    nonisolated func scrcpyPath() -> String? {
+        let fm = FileManager.default
+        let candidates = [
+            "/opt/homebrew/bin/scrcpy",
+            "/usr/local/bin/scrcpy",
+            "/usr/bin/scrcpy"
+        ]
+        for path in candidates where fm.isExecutableFile(atPath: path) {
+            return path
+        }
+        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
+            for dir in pathEnv.split(separator: ":") {
+                let candidate = "\(dir)/scrcpy"
+                if fm.isExecutableFile(atPath: candidate) {
+                    return candidate
+                }
+            }
+        }
+        return nil
+    }
+
+    func mirrorDeviceWithScrcpy(_ target: ADBTarget) {
+        guard let scrcpy = scrcpyPath() else {
+            showToast(L10n.pick("未检测到 scrcpy，请先执行 brew install scrcpy", "scrcpy not found. Install via: brew install scrcpy"))
+            return
+        }
+        let env = envManager.buildEnvironment(for: storageMode)
+        let args = ["-s", target.serial, "--window-title", target.displayName]
+        appendLog("$ scrcpy \(args.joined(separator: " "))")
+        do {
+            _ = try runner.launchDetached(executablePath: scrcpy, arguments: args, environment: env) { [weak self] line in
+                Task { @MainActor in self?.appendLog(line) }
+            }
+            showToast(L10n.pick("已启动 scrcpy 投屏: \(target.displayName)", "Launched scrcpy: \(target.displayName)"))
+        } catch {
+            showToast(L10n.pick("启动 scrcpy 失败: \(error.localizedDescription)", "Failed to launch scrcpy: \(error.localizedDescription)"))
+        }
+    }
+
+    // MARK: - Quick Text Input, App Inspector & Scene Presets
+
+    func sendText(_ text: String, to target: ADBTarget) async {
+        guard !text.isEmpty else { return }
+        // Escape spaces as %s and shell-sensitive chars for `adb shell input text`
+        let escaped = text
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: " ", with: "%s")
+            .replacingOccurrences(of: "&", with: "\\&")
+            .replacingOccurrences(of: "|", with: "\\|")
+            .replacingOccurrences(of: ";", with: "\\;")
+            .replacingOccurrences(of: "(", with: "\\(")
+            .replacingOccurrences(of: ")", with: "\\)")
+            .replacingOccurrences(of: "'", with: "\\'")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "$", with: "\\$")
+        if let res = await runADB(serial: target.serial, arguments: ["shell", "input", "text", escaped]),
+           res.exitCode == 0 {
+            showToast("已发送文本到设备")
+        } else {
+            showToast("发送文本失败")
+        }
+    }
+
+    func getForegroundActivity(for target: ADBTarget) async -> String? {
+        guard let res = await runADB(serial: target.serial, arguments: ["shell", "dumpsys", "window", "displays"], logCommand: false),
+              res.exitCode == 0 else {
+            return nil
+        }
+        return Self.parseForegroundActivity(from: res.stdout)
+    }
+
+    nonisolated static func parseForegroundActivity(from dumpsysOutput: String) -> String? {
+        for rawLine in dumpsysOutput.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.contains("mCurrentFocus=") || line.contains("mFocusedApp=") {
+                if let slashRange = line.range(of: #"[A-Za-z0-9_$.]+/[A-Za-z0-9_$.]+"#, options: .regularExpression) {
+                    return String(line[slashRange])
+                }
+            }
+        }
+        return nil
+    }
+
+    nonisolated static func parseAPKPath(from pmPathOutput: String) -> String? {
+        for rawLine in pmPathOutput.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("package:") {
+                let path = String(line.dropFirst("package:".count))
+                if !path.isEmpty { return path }
+            }
+        }
+        return nil
+    }
+
+    func exportAPK(packageName: String, on target: ADBTarget) async {
+        guard let pathRes = await runADB(serial: target.serial, arguments: ["shell", "pm", "path", packageName], logCommand: false),
+              pathRes.exitCode == 0,
+              let remoteAPK = Self.parseAPKPath(from: pathRes.stdout) else {
+            showToast("无法获取 \(packageName) 的 APK 路径")
+            return
+        }
+
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let localURL = desktop.appendingPathComponent("\(packageName).apk")
+        if let pullRes = await runADB(serial: target.serial, arguments: ["pull", remoteAPK, localURL.path]),
+           pullRes.exitCode == 0 {
+            showToast("已导出 APK 到桌面: \(packageName).apk")
+        } else {
+            showToast("导出 APK 失败")
+        }
+    }
+
+    func getAppVersionInfo(packageName: String, on target: ADBTarget) async -> String? {
+        guard let res = await runADB(serial: target.serial, arguments: ["shell", "dumpsys", "package", packageName], logCommand: false),
+              res.exitCode == 0 else {
+            return nil
+        }
+        var versionName = ""
+        var versionCode = ""
+        for rawLine in res.stdout.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if versionCode.isEmpty, line.hasPrefix("versionCode=") {
+                versionCode = line.split(separator: " ").first.map(String.init) ?? line
+            } else if versionName.isEmpty, line.hasPrefix("versionName=") {
+                versionName = String(line.dropFirst("versionName=".count))
+            }
+            if !versionName.isEmpty && !versionCode.isEmpty { break }
+        }
+        if versionName.isEmpty && versionCode.isEmpty { return nil }
+        return versionName.isEmpty ? versionCode : "v\(versionName) (\(versionCode))"
+    }
+
+    func loadScenePresets() -> [DebugScenePreset] {
+        guard let data = UserDefaults.standard.data(forKey: "droidbox.scenePresets"),
+              let presets = try? JSONDecoder().decode([DebugScenePreset].self, from: data) else {
+            return []
+        }
+        return presets
+    }
+
+    func saveScenePresets(_ presets: [DebugScenePreset]) {
+        if let data = try? JSONEncoder().encode(presets) {
+            UserDefaults.standard.set(data, forKey: "droidbox.scenePresets")
+        }
+    }
+
+    func applyScenePreset(_ preset: DebugScenePreset, on target: ADBTarget) async {
+        _ = await runADB(serial: target.serial, arguments: ["shell", "cmd", "uimode", "night", preset.darkMode ? "yes" : "no"])
+        let scaleStr = String(format: "%.2f", preset.fontScale)
+        _ = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "system", "font_scale", scaleStr])
+        let clampedBattery = min(max(preset.batteryLevel, 0), 100)
+        _ = await runADB(serial: target.serial, arguments: ["shell", "dumpsys", "battery", "set", "level", "\(clampedBattery)"])
+        _ = await runADB(serial: target.serial, arguments: ["shell", "dumpsys", "battery", "set", "ac", preset.isCharging ? "1" : "0"])
+
+        let proxy = preset.httpProxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if proxy.isEmpty {
+            _ = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "global", "http_proxy", ":0"])
+        } else {
+            _ = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "global", "http_proxy", proxy])
+        }
+
+        if target.isEmulator {
+            if !preset.networkSpeed.isEmpty {
+                _ = await runADB(serial: target.serial, arguments: ["emu", "network", "speed", preset.networkSpeed])
+            }
+            if let lat = Double(preset.mockLatitude), let lon = Double(preset.mockLongitude) {
+                let lonStr = String(format: "%.6f", lon)
+                let latStr = String(format: "%.6f", lat)
+                _ = await runADB(serial: target.serial, arguments: ["emu", "geo", "fix", lonStr, latStr])
+            }
+        }
+        showToast("已应用调试预设「\(preset.name)」")
+    }
+
+    // MARK: - Favorites & URL Scheme
+
+    func isFavoriteAVD(_ name: String) -> Bool {
+        favoriteAVDNames.contains(name)
+    }
+
+    func toggleFavoriteAVD(_ name: String) {
+        if favoriteAVDNames.contains(name) {
+            favoriteAVDNames.remove(name)
+        } else {
+            favoriteAVDNames.insert(name)
+        }
+        UserDefaults.standard.set(Array(favoriteAVDNames).sorted(), forKey: "droidbox.favoriteAVDNames")
+    }
+
+    func setMenuBarFavoritesOnly(_ value: Bool) {
+        menuBarFavoritesOnly = value
+        UserDefaults.standard.set(value, forKey: "droidbox.menuBarFavoritesOnly")
+    }
+
+    func setAppAppearance(_ appearance: AppAppearance) {
+        appAppearance = appearance
+        UserDefaults.standard.set(appearance.rawValue, forKey: "droidbox.appAppearance")
+        applyNSAppearance()
+    }
+
+    func setAppLanguage(_ language: AppLanguage) {
+        appLanguage = language
+        L10n.currentLanguage = language
+        UserDefaults.standard.set(language.rawValue, forKey: "droidbox.appLanguage")
+    }
+
+    func applyNSAppearance() {
+        switch appAppearance {
+        case .system:
+            NSApp?.appearance = nil
+        case .light:
+            NSApp?.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            NSApp?.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    enum DroidBoxURLAction: Equatable {
+        case start(avdName: String, option: LaunchOption)
+        case stop(avdName: String)
+        case install(path: String, avdName: String?)
+        case connect(hostPort: String)
+        case refresh
+    }
+
+    nonisolated static func parseIncomingURL(_ url: URL) -> DroidBoxURLAction? {
+        guard url.scheme?.lowercased() == "droidbox",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+
+        let host = (components.host ?? "").lowercased()
+        let query = Dictionary(
+            (components.queryItems ?? []).compactMap { item in
+                item.value.map { (item.name.lowercased(), $0) }
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
+
+        switch host {
+        case "start":
+            guard let avd = query["avd"], !avd.isEmpty else { return nil }
+            let option: LaunchOption = switch query["option"]?.lowercased() {
+            case "cold", "coldboot": .coldBoot
+            case "headless": .headless
+            case "wipe", "wipedata": .wipeData
+            default: .normal
+            }
+            return .start(avdName: avd, option: option)
+        case "stop":
+            guard let avd = query["avd"], !avd.isEmpty else { return nil }
+            return .stop(avdName: avd)
+        case "install":
+            guard let path = query["path"], !path.isEmpty else { return nil }
+            return .install(path: path, avdName: query["avd"])
+        case "connect":
+            guard let hostPort = query["host"], !hostPort.isEmpty else { return nil }
+            return .connect(hostPort: hostPort)
+        case "refresh":
+            return .refresh
+        default:
+            return nil
+        }
+    }
+
+    func handleIncomingURL(_ url: URL) async {
+        guard let action = Self.parseIncomingURL(url) else {
+            showToast("无法识别的链接指令: \(url.absoluteString)")
+            return
+        }
+
+        appendLog("$ 处理 URL 指令: \(url.absoluteString)")
+        switch action {
+        case .start(let avdName, let option):
+            if let avd = avds.first(where: { $0.name == avdName }) {
+                startAVD(avd, option: option)
+            } else {
+                showToast("未找到模拟器: \(avdName)")
+            }
+        case .stop(let avdName):
+            if let avd = avds.first(where: { $0.name == avdName }) {
+                await stopAVD(avd)
+            } else {
+                showToast("未找到模拟器: \(avdName)")
+            }
+        case .install(let path, let avdName):
+            let fileURL = URL(fileURLWithPath: path)
+            if let avdName, let avd = avds.first(where: { $0.name == avdName }) {
+                await installAPK(url: fileURL, on: avd)
+            } else {
+                await batchInstallAPKToRunningDevices(url: fileURL)
+            }
+        case .connect(let hostPort):
+            _ = await connectWirelessDevice(hostPort: hostPort)
+        case .refresh:
+            refreshAll(userInitiated: true)
         }
     }
 

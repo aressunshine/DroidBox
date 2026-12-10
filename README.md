@@ -50,6 +50,26 @@ swift test
 - **Homebrew Cask**：[Casks/droidbox.rb](Casks/droidbox.rb) 提供了 Cask 模板，发布首个 Release 后填入对应的 `version` 与 `sha256` 即可通过 Homebrew Tap 分发。
 - **未公证安装包说明**：若使用默认的 ad-hoc 签名分发，首次打开被 Gatekeeper 拦截时可执行 `xattr -cr /Applications/DroidBox.app` 或在「系统设置 → 隐私与安全性」中点击“仍要打开”。
 
+## URL Scheme 外部联动
+
+支持通过 `droidbox://` 从终端、Raycast 或构建脚本直接控制设备：
+
+```zsh
+open "droidbox://start?avd=medium_phone_API_35&option=cold"
+open "droidbox://stop?avd=medium_phone_API_35"
+open "droidbox://install?path=/path/to/app.apk"
+open "droidbox://connect?host=192.168.1.20:5555"
+```
+
+## English Summary
+
+**DroidBox** is a lightweight native macOS SwiftUI manager for Android emulators and physical ADB devices—no Android Studio required.
+
+- **Isolated SDK & JDK**: Keeps `cmdline-tools`, system images, AVDs, and optional Temurin JDK isolated under `~/Library/Application Support/DroidBox/` (or reuse an existing/custom SDK).
+- **Emulator & Physical Device Management**: Create, clone, edit hardware/launch configs, manage snapshots, pair/connect wireless ADB devices, and batch-install APKs.
+- **Built-in ADB Debug Suite**: File browser, app manager (version, clear data, force-stop, export APK, uninstall), live Logcat, screen recording, screenshots, bugreport export, scene presets, and dynamic HTTP proxy.
+- **Themes & Languages**: Supports Light / Dark / System appearance and Chinese / English / System language switching.
+
 ## 项目结构
 
 ```text

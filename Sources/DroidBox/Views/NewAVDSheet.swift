@@ -26,16 +26,16 @@ struct NewAVDSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("新建模拟器")
+                Text(L10n.pick("新建模拟器", "New Emulator", language: store.appLanguage))
                     .font(.headline)
                 Spacer()
-                Button("取消") { dismiss() }
+                Button(L10n.pick("取消", "Cancel", language: store.appLanguage)) { dismiss() }
                     .buttonStyle(.borderless)
             }
 
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("设备名称")
+                    Text(L10n.pick("设备名称", "Device Name", language: store.appLanguage))
                         .font(.caption.weight(.medium))
                     TextField("例如 medium_phone_API_35", text: $name)
                         .textFieldStyle(.roundedBorder)
@@ -94,10 +94,10 @@ struct NewAVDSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
+                Button(L10n.pick("取消", "Cancel", language: store.appLanguage)) { dismiss() }
                     .keyboardShortcut(.cancelAction)
 
-                Button(isCreating ? "创建中..." : "创建设备") {
+                Button(isCreating ? L10n.pick("创建中...", "Creating...", language: store.appLanguage) : L10n.pick("创建设备", "Create", language: store.appLanguage)) {
                     Task {
                         isCreating = true
                         let pkg = selectedPackagePath.isEmpty

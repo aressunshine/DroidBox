@@ -15,24 +15,25 @@ struct SettingsView: View {
             }
             .padding(22)
         }
-        .navigationTitle("设置")
+        .navigationTitle(L10n.pick("设置", "Settings", language: store.appLanguage))
         .task {
             hvfSupported = await store.checkHVFSupport()
         }
     }
 
     private var diagnosticsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let lang = store.appLanguage
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("环境自检与修复")
+                    Text(L10n.pick("环境自检与修复", "Environment Health & Repair", language: lang))
                         .font(.headline)
-                    Text("排查虚拟化加速状态，或快速重启卡死的 ADB 服务")
+                    Text(L10n.pick("排查虚拟化加速状态，或快速重启卡死的 ADB 服务", "Inspect virtualization status or restart a stuck ADB server", language: lang))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("重启 ADB 服务") {
+                Button(L10n.pick("重启 ADB 服务", "Restart ADB Server", language: lang)) {
                     Task { await store.restartADBServer() }
                 }
                 .buttonStyle(.bordered)
@@ -236,12 +237,63 @@ struct SettingsView: View {
     }
 
     private var behaviorSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let lang = store.appLanguage
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.pick("界面语言", "Language", language: lang))
+                        .font(.subheadline.weight(.medium))
+                    Text(L10n.pick("切换简体中文、英文或跟随系统", "Switch between Chinese, English, or System", language: lang))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("Language", selection: Binding(
+                    get: { store.appLanguage },
+                    set: { store.setAppLanguage($0) }
+                )) {
+                    ForEach(AppLanguage.allCases) { item in
+                        Text(item.displayName).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 240)
+            }
+            .padding(16)
+
+            Divider()
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.pick("外观主题", "Appearance", language: lang))
+                        .font(.subheadline.weight(.medium))
+                    Text(L10n.pick("切换浅色、深色或跟随 macOS 系统外观", "Choose Light, Dark, or System appearance", language: lang))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("Appearance", selection: Binding(
+                    get: { store.appAppearance },
+                    set: { store.setAppAppearance($0) }
+                )) {
+                    ForEach(AppAppearance.allCases) { appearance in
+                        Text(appearance.displayName).tag(appearance)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 220)
+            }
+            .padding(16)
+
+            Divider()
+
             Toggle(isOn: $store.keepEmulatorsAliveOnQuit) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("退出 App 时保持运行中的模拟器不关闭")
+                    Text(L10n.pick("退出 App 时保持运行中的模拟器不关闭", "Keep running emulators alive on quit", language: lang))
                         .font(.subheadline.weight(.medium))
-                    Text("关闭管理窗口后，已启动的独立模拟器继续运行")
+                    Text(L10n.pick("关闭管理窗口后，已启动的独立模拟器继续运行", "Running emulators continue after closing DroidBox", language: lang))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -291,10 +343,11 @@ struct SettingsView: View {
     }
 
     private var aboutAndUpdateSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let lang = store.appLanguage
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("关于与更新")
+                    Text(L10n.pick("关于与更新", "About & Updates", language: lang))
                         .font(.headline)
                     Text("DroidBox v\(store.currentAppVersion) · \(store.hostArch)")
                         .font(.caption)
@@ -307,10 +360,10 @@ struct SettingsView: View {
                     if store.isCheckingAppUpdate {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("检查中...")
+                            Text(L10n.pick("检查中...", "Checking...", language: lang))
                         }
                     } else {
-                        Text("检查应用更新")
+                        Text(L10n.pick("检查应用更新", "Check for Updates", language: lang))
                     }
                 }
                 .buttonStyle(.bordered)

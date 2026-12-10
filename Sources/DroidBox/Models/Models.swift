@@ -7,6 +7,14 @@ enum SidebarTab: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var localizedTitle: String {
+        switch self {
+        case .emulators: return L10n.pick("模拟器", "Emulators")
+        case .images: return L10n.pick("系统镜像", "System Images")
+        case .settings: return L10n.pick("设置", "Settings")
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .emulators: return "iphone"
@@ -23,9 +31,9 @@ enum SDKStorageMode: Equatable {
 
     var displayName: String {
         switch self {
-        case .isolated: return "独立专属目录"
-        case .standardExisting: return "本机标准目录"
-        case .custom: return "自定义目录"
+        case .isolated: return L10n.pick("独立专属目录", "Isolated Directory")
+        case .standardExisting: return L10n.pick("本机标准目录", "Standard SDK Directory")
+        case .custom: return L10n.pick("自定义目录", "Custom Directory")
         }
     }
 }
@@ -48,10 +56,10 @@ enum AVDRunState: Equatable {
 
     var label: String {
         switch self {
-        case .stopped: return "已停止"
-        case .starting: return "启动中"
-        case .running: return "运行中"
-        case .stopping: return "停止中"
+        case .stopped: return L10n.pick("已停止", "Stopped")
+        case .starting: return L10n.pick("启动中", "Starting")
+        case .running: return L10n.pick("运行中", "Running")
+        case .stopping: return L10n.pick("停止中", "Stopping")
         }
     }
 }
@@ -111,6 +119,71 @@ struct AppUpdateInfo: Equatable {
     let dmgDownloadURL: URL?
 }
 
+struct DebugScenePreset: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var darkMode: Bool = false
+    var fontScale: Double = 1.0
+    var networkSpeed: String = "full"
+    var batteryLevel: Int = 85
+    var isCharging: Bool = true
+    var httpProxy: String = ""
+    var mockLatitude: String = ""
+    var mockLongitude: String = ""
+}
+
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return L10n.pick("跟随系统", "System")
+        case .light: return L10n.pick("浅色", "Light")
+        case .dark: return L10n.pick("深色", "Dark")
+        }
+    }
+}
+
+enum AppLanguage: String, CaseIterable, Identifiable {
+    case system
+    case zhHans = "zh-Hans"
+    case en
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return L10n.pick("跟随系统", "System")
+        case .zhHans: return "简体中文"
+        case .en: return "English"
+        }
+    }
+
+    var resolvesToEnglish: Bool {
+        switch self {
+        case .system:
+            return !(Locale.preferredLanguages.first ?? "zh").hasPrefix("zh")
+        case .zhHans:
+            return false
+        case .en:
+            return true
+        }
+    }
+}
+
+enum L10n {
+    nonisolated(unsafe) static var currentLanguage: AppLanguage = .system
+
+    static func pick(_ zh: String, _ en: String, language: AppLanguage? = nil) -> String {
+        let lang = language ?? currentLanguage
+        return lang.resolvesToEnglish ? en : zh
+    }
+}
+
 enum ImageFormFactor: String, CaseIterable, Identifiable {
     case all = "全部形态"
     case phone = "手机 / 折叠"
@@ -168,9 +241,9 @@ struct EnvironmentStatus: Equatable {
 
     var summaryText: String {
         if isReady {
-            return "SDK 环境就绪"
+            return L10n.pick("SDK 环境就绪", "SDK Ready")
         }
-        return "需要初始化环境"
+        return L10n.pick("需要初始化环境", "Setup Required")
     }
 }
 

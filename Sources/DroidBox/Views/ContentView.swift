@@ -40,23 +40,23 @@ struct ContentView: View {
                 Button {
                     store.refreshAll(userInitiated: true)
                 } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
+                    Label(L10n.pick("刷新", "Refresh", language: store.appLanguage), systemImage: "arrow.clockwise")
                 }
-                .help("刷新设备与环境状态")
+                .help(L10n.pick("刷新设备与环境状态", "Refresh devices & environment", language: store.appLanguage))
 
                 Button {
                     withAnimation(.snappy) {
                         store.showConsoleDrawer.toggle()
                     }
                 } label: {
-                    Label("日志", systemImage: "terminal")
+                    Label(L10n.pick("日志", "Logs", language: store.appLanguage), systemImage: "terminal")
                 }
-                .help("展开/收起后台 CLI 日志")
+                .help(L10n.pick("展开/收起后台 CLI 日志", "Toggle CLI console", language: store.appLanguage))
 
                 Button {
                     store.showNewAVDSheet = true
                 } label: {
-                    Label("新建模拟器", systemImage: "plus")
+                    Label(L10n.pick("新建模拟器", "New Emulator", language: store.appLanguage), systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!store.envStatus.isReady)
@@ -73,16 +73,16 @@ struct ContentView: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             List(selection: $store.selectedTab) {
-                Section("工作台") {
+                Section(L10n.pick("工作台", "Workspace", language: store.appLanguage)) {
                     ForEach(SidebarTab.allCases) { tab in
                         NavigationLink(value: tab) {
                             HStack {
-                                Label(tab.rawValue, systemImage: tab.systemImage)
+                                Label(tab.localizedTitle, systemImage: tab.systemImage)
                                 Spacer()
                                 if tab == .emulators {
                                     let runningCount = store.avds.filter { $0.state.isRunning }.count
                                     if runningCount > 0 {
-                                        Text("\(runningCount) 运行中")
+                                        Text(L10n.pick("\(runningCount) 运行中", "\(runningCount) running", language: store.appLanguage))
                                             .font(.caption2.weight(.medium))
                                             .padding(.horizontal, 7)
                                             .padding(.vertical, 2)
@@ -91,7 +91,7 @@ struct ContentView: View {
                                     }
                                 } else if tab == .images {
                                     let installed = store.systemImages.filter(\.isInstalled).count
-                                    Text("\(installed) 已装")
+                                    Text(L10n.pick("\(installed) 已装", "\(installed) installed", language: store.appLanguage))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
