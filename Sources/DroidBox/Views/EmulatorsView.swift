@@ -155,23 +155,25 @@ struct EmulatorsView: View {
             Image(systemName: "iphone.slash")
                 .font(.system(size: 34))
                 .foregroundStyle(.tertiary)
-            Text(filterRunningOnly ? "当前没有正在运行的模拟器" : "还没有创建任何模拟器")
+            Text(filterRunningOnly
+                 ? L10n.pick("当前没有正在运行的模拟器", "No running emulators", language: store.appLanguage)
+                 : L10n.pick("还没有创建任何模拟器", "No emulators created yet", language: store.appLanguage))
                 .font(.headline)
             Text(store.envStatus.isReady
-                 ? "点击右上角「+ 新建模拟器」即可快速创建一台虚拟设备。"
-                 : "请先完成环境初始化后再创建模拟器。")
+                 ? L10n.pick("点击右上角「+ 新建模拟器」即可快速创建一台虚拟设备。", "Click \"+ New Emulator\" in the toolbar to create a virtual device.", language: store.appLanguage)
+                 : L10n.pick("请先完成环境初始化后再创建模拟器。", "Initialize the environment before creating emulators.", language: store.appLanguage))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             if !filterRunningOnly {
                 if store.envStatus.isReady {
-                    Button("新建模拟器") {
+                    Button(L10n.pick("新建模拟器", "New Emulator", language: store.appLanguage)) {
                         store.showNewAVDSheet = true
                     }
                     .buttonStyle(.borderedProminent)
                     .padding(.top, 4)
                 } else {
-                    Button("立即初始化环境") {
+                    Button(L10n.pick("立即初始化环境", "Initialize Now", language: store.appLanguage)) {
                         store.showOnboardingSheet = true
                     }
                     .buttonStyle(.borderedProminent)
@@ -283,20 +285,20 @@ struct EmulatorsView: View {
 
                 Menu {
                     if avd.state.isRunning {
-                        Button("快照管理...") {
+                        Button(L10n.pick("快照管理...", "Snapshots...", language: store.appLanguage)) {
                             snapshotsAVD = avd
                         }
-                        Button("ADB 调试工具...") {
+                        Button(L10n.pick("ADB 调试工具...", "ADB Debug Tools...", language: store.appLanguage)) {
                             debuggingTarget = avd.adbTarget
                         }
                         Divider()
                     }
 
-                    Button("硬件配置...") {
+                    Button(L10n.pick("硬件配置...", "Hardware & Launch Config...", language: store.appLanguage)) {
                         editingAVD = avd
                     }
 
-                    Button("克隆模拟器...") {
+                    Button(L10n.pick("克隆模拟器...", "Clone Emulator...", language: store.appLanguage)) {
                         cloneNameInput = "\(avd.name)_copy"
                         cloningAVD = avd
                     }
@@ -304,24 +306,24 @@ struct EmulatorsView: View {
 
                     Divider()
 
-                    Button("无窗口启动 (--headless)") {
+                    Button(L10n.pick("无窗口启动 (--headless)", "Start Headless (--headless)", language: store.appLanguage)) {
                         store.startAVD(avd, option: .headless)
                     }
                     .disabled(avd.state.isRunning)
 
-                    Button("清除数据启动 (-wipe-data)") {
+                    Button(L10n.pick("清除数据启动 (-wipe-data)", "Wipe Data & Start (-wipe-data)", language: store.appLanguage)) {
                         store.startAVD(avd, option: .wipeData)
                     }
                     .disabled(avd.state.isRunning)
 
-                    Button("清理用户数据与缓存") {
+                    Button(L10n.pick("清理用户数据与缓存", "Wipe User Data & Cache", language: store.appLanguage)) {
                         Task { await store.wipeAVDUserData(avd) }
                     }
                     .disabled(avd.state.isRunning)
 
                     Divider()
 
-                    Button("删除模拟器", role: .destructive) {
+                    Button(L10n.pick("删除模拟器", "Delete Emulator", language: store.appLanguage), role: .destructive) {
                         Task { await store.deleteAVD(avd) }
                     }
                 } label: {

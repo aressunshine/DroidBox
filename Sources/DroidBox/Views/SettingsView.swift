@@ -44,21 +44,27 @@ struct SettingsView: View {
 
             HStack(spacing: 16) {
                 Label(
-                    hvfSupported == true ? "macOS 虚拟化 (HVF) 可用" : (hvfSupported == false ? "HVF 不可用" : "检测中..."),
+                    hvfSupported == true
+                    ? L10n.pick("macOS 虚拟化 (HVF) 可用", "macOS Virtualization (HVF) Ready", language: lang)
+                    : (hvfSupported == false ? L10n.pick("HVF 不可用", "HVF Unavailable", language: lang) : L10n.pick("检测中...", "Checking...", language: lang)),
                     systemImage: hvfSupported == true ? "checkmark.seal.fill" : "exclamationmark.triangle"
                 )
                 .font(.caption)
                 .foregroundStyle(hvfSupported == true ? .green : .orange)
 
                 Label(
-                    store.envStatus.hasEmulator ? "Emulator 就绪" : "Emulator 未就绪",
+                    store.envStatus.hasEmulator
+                    ? L10n.pick("Emulator 就绪", "Emulator Ready", language: lang)
+                    : L10n.pick("Emulator 未就绪", "Emulator Missing", language: lang),
                     systemImage: store.envStatus.hasEmulator ? "checkmark.circle.fill" : "xmark.circle"
                 )
                 .font(.caption)
                 .foregroundStyle(store.envStatus.hasEmulator ? .green : .secondary)
 
                 Label(
-                    store.envStatus.hasPlatformTools ? "ADB 就绪" : "ADB 未就绪",
+                    store.envStatus.hasPlatformTools
+                    ? L10n.pick("ADB 就绪", "ADB Ready", language: lang)
+                    : L10n.pick("ADB 未就绪", "ADB Missing", language: lang),
                     systemImage: store.envStatus.hasPlatformTools ? "checkmark.circle.fill" : "xmark.circle"
                 )
                 .font(.caption)
@@ -71,12 +77,13 @@ struct SettingsView: View {
     }
 
     private var storageSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let lang = store.appLanguage
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("SDK 与存储位置")
+                    Text(L10n.pick("SDK 与存储位置", "SDK & Storage Location", language: lang))
                         .font(.headline)
-                    Text("默认完全隔离在专属目录，零污染本机其他开发环境")
+                    Text(L10n.pick("默认完全隔离在专属目录，零污染本机其他开发环境", "Isolated by default to keep your host environment clean", language: lang))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -88,16 +95,16 @@ struct SettingsView: View {
                         if store.isUpdatingSDKTools {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.small)
-                                Text("更新中...")
+                                Text(L10n.pick("更新中...", "Updating...", language: lang))
                             }
                         } else {
-                            Text("检查更新 SDK")
+                            Text(L10n.pick("检查更新 SDK", "Update SDK Tools", language: lang))
                         }
                     }
                     .buttonStyle(.bordered)
                     .disabled(!store.envStatus.isReady || store.isUpdatingSDKTools)
 
-                    Button("在 Finder 中打开") {
+                    Button(L10n.pick("在 Finder 中打开", "Reveal in Finder", language: lang)) {
                         store.revealSDKInFinder()
                     }
                     .buttonStyle(.bordered)
@@ -106,8 +113,8 @@ struct SettingsView: View {
 
             VStack(spacing: 10) {
                 modeRow(
-                    title: "独立专属目录",
-                    badge: "推荐",
+                    title: L10n.pick("独立专属目录", "Isolated Directory", language: lang),
+                    badge: L10n.pick("推荐", "Recommended", language: lang),
                     path: "~/Library/Application Support/DroidBox/sdk",
                     isSelected: store.storageMode == .isolated
                 ) {
@@ -115,8 +122,8 @@ struct SettingsView: View {
                 }
 
                 modeRow(
-                    title: "复用本机已有标准目录",
-                    badge: store.envStatus.detectedStandardSDK ? "已检测到" : nil,
+                    title: L10n.pick("复用本机已有标准目录", "Standard Host SDK", language: lang),
+                    badge: store.envStatus.detectedStandardSDK ? L10n.pick("已检测到", "Detected", language: lang) : nil,
                     path: store.standardSDKPath,
                     isSelected: store.storageMode == .standardExisting
                 ) {
@@ -124,9 +131,9 @@ struct SettingsView: View {
                 }
 
                 modeRow(
-                    title: "自定义目录",
-                    badge: isCustomMode ? "已选择" : nil,
-                    path: customModePath ?? "点击选择一个本地 Android SDK 目录...",
+                    title: L10n.pick("自定义目录", "Custom Directory", language: lang),
+                    badge: isCustomMode ? L10n.pick("已选择", "Selected", language: lang) : nil,
+                    path: customModePath ?? L10n.pick("点击选择一个本地 Android SDK 目录...", "Click to choose a local Android SDK folder...", language: lang),
                     isSelected: isCustomMode
                 ) {
                     pickCustomSDKFolder()
@@ -198,7 +205,7 @@ struct SettingsView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("已用空间总计")
+                Text(L10n.pick("已用空间总计", "Total Disk Usage", language: store.appLanguage))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -220,9 +227,9 @@ struct SettingsView: View {
             .frame(height: 10)
 
             HStack(spacing: 16) {
-                legendItem(color: .blue, label: "SDK & 镜像 \(StorageBreakdown.format(store.storageBreakdown.sdkBytes))")
-                legendItem(color: .green, label: "AVD 设备 \(StorageBreakdown.format(store.storageBreakdown.avdBytes))")
-                legendItem(color: .orange, label: "内置 JDK \(StorageBreakdown.format(store.storageBreakdown.jdkBytes))")
+                legendItem(color: .blue, label: L10n.pick("SDK & 镜像", "SDK & Images", language: store.appLanguage) + " \(StorageBreakdown.format(store.storageBreakdown.sdkBytes))")
+                legendItem(color: .green, label: L10n.pick("AVD 设备", "AVDs", language: store.appLanguage) + " \(StorageBreakdown.format(store.storageBreakdown.avdBytes))")
+                legendItem(color: .orange, label: L10n.pick("内置 JDK", "Bundled JDK", language: store.appLanguage) + " \(StorageBreakdown.format(store.storageBreakdown.jdkBytes))")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -308,9 +315,9 @@ struct SettingsView: View {
 
             Toggle(isOn: $store.showMenuBarIcon) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("在顶部菜单栏显示快捷启动图标")
+                    Text(L10n.pick("在顶部菜单栏显示快捷启动图标", "Show quick launch icon in menu bar", language: lang))
                         .font(.subheadline.weight(.medium))
-                    Text("无需打开主窗口即可一键启停常用设备")
+                    Text(L10n.pick("无需打开主窗口即可一键启停常用设备", "Start or stop devices from the macOS menu bar", language: lang))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -328,9 +335,9 @@ struct SettingsView: View {
                 set: { store.setLaunchAtLogin($0) }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("开机自动启动 DroidBox")
+                    Text(L10n.pick("开机自动启动 DroidBox", "Launch DroidBox at login", language: lang))
                         .font(.subheadline.weight(.medium))
-                    Text("登录 macOS 时自动启动应用（可在系统设置「登录项」中管理）")
+                    Text(L10n.pick("登录 macOS 时自动启动应用（可在系统设置「登录项」中管理）", "Automatically start when logging into macOS", language: lang))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

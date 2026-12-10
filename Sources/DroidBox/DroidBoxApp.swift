@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        store?.applyNSAppearance()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -23,7 +24,6 @@ struct DroidBoxApp: App {
         Window("DroidBox", id: "main") {
             ContentView(store: store)
                 .frame(minWidth: 820, minHeight: 560)
-                .preferredColorScheme(store.appAppearance.colorScheme)
                 .onAppear {
                     appDelegate.store = store
                     store.applyNSAppearance()
@@ -37,30 +37,18 @@ struct DroidBoxApp: App {
 
         MenuBarExtra("DroidBox", systemImage: "iphone.gen3", isInserted: $store.showMenuBarIcon) {
             MenuBarView(store: store)
-                .preferredColorScheme(store.appAppearance.colorScheme)
         }
         .menuBarExtraStyle(.window)
 
         WindowGroup("ADB 调试", id: "adb-debug", for: String.self) { $identifier in
             if let identifier, let target = store.adbTarget(for: identifier) {
                 ADBDebugSheet(store: store, target: target, isStandaloneWindow: true)
-                    .preferredColorScheme(store.appAppearance.colorScheme)
             } else {
-                Text("未找到指定设备或设备已离线")
+                Text(L10n.pick("未找到指定设备或设备已离线", "Device not found or offline", language: store.appLanguage))
                     .foregroundStyle(.secondary)
                     .frame(width: 420, height: 220)
             }
         }
         .defaultSize(width: 720, height: 540)
-    }
-}
-
-extension AppAppearance {
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: return nil
-        case .light: return .light
-        case .dark: return .dark
-        }
     }
 }

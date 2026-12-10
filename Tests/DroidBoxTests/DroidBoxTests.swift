@@ -238,6 +238,19 @@ final class DroidBoxTests: XCTestCase {
         XCTAssertNil(DroidBoxStore.parseIncomingURL(URL(string: "https://example.com")!))
         XCTAssertNil(DroidBoxStore.parseIncomingURL(URL(string: "droidbox://start")!))
     }
+
+    func testParseRealSnapshotOutputWithDashDashID() {
+        let realOutput = """
+        List of snapshots present on all disks:
+        ID        TAG                 VM SIZE                DATE       VM CLOCK
+        --        e2e_snap                68M 2026-12-10 23:37:00   00:00:44.848
+        OK
+        """
+        let snaps = DroidBoxStore.parseSnapshots(from: realOutput)
+        XCTAssertEqual(snaps.count, 1)
+        XCTAssertEqual(snaps[0].tag, "e2e_snap")
+        XCTAssertEqual(snaps[0].sizeText, "68M")
+    }
 }
 
 final class MockCLIRunner: CLIRunning, @unchecked Sendable {

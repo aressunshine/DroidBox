@@ -134,12 +134,13 @@ struct ADBDebugSheet: View {
     }
 
     private var toolsTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            GroupBox("Deep Link / URI 拉起") {
+        let lang = store.appLanguage
+        return VStack(alignment: .leading, spacing: 16) {
+            GroupBox(L10n.pick("Deep Link / URI 拉起", "Deep Link / URI", language: lang)) {
                 HStack(spacing: 8) {
-                    TextField("例如 myapp://profile/123 或 https://example.com", text: $deepLinkURI)
+                    TextField("myapp://profile/123 or https://example.com", text: $deepLinkURI)
                         .textFieldStyle(.roundedBorder)
-                    Button("发送拉起") {
+                    Button(L10n.pick("发送拉起", "Launch", language: lang)) {
                         Task {
                             let trimmed = deepLinkURI.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !trimmed.isEmpty else { return }
@@ -147,7 +148,7 @@ struct ADBDebugSheet: View {
                                 serial: target.serial,
                                 arguments: ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", trimmed]
                             )
-                            store.showToast(res?.exitCode == 0 ? "已发送 Deep Link" : "拉起 Deep Link 失败")
+                            store.showToast(res?.exitCode == 0 ? L10n.pick("已发送 Deep Link", "Deep Link sent", language: lang) : L10n.pick("拉起 Deep Link 失败", "Failed to launch Deep Link", language: lang))
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -156,19 +157,19 @@ struct ADBDebugSheet: View {
                 .padding(8)
             }
 
-            GroupBox("文件与设备操作") {
+            GroupBox(L10n.pick("文件与设备操作", "Files & Device Actions", language: lang)) {
                 HStack(spacing: 10) {
                     Button {
                         pickFileAndPush(to: "/sdcard/Download")
                     } label: {
-                        Label("推送文件", systemImage: "doc.badge.plus")
+                        Label(L10n.pick("推送文件", "Push File", language: lang), systemImage: "doc.badge.plus")
                     }
                     .buttonStyle(.bordered)
 
                     Button {
                         Task { await store.takeScreenshot(of: target) }
                     } label: {
-                        Label("截屏", systemImage: "camera")
+                        Label(L10n.pick("截屏", "Screenshot", language: lang), systemImage: "camera")
                     }
                     .buttonStyle(.bordered)
 
@@ -176,7 +177,7 @@ struct ADBDebugSheet: View {
                         Task { await store.toggleScreenRecord(for: target) }
                     } label: {
                         let recording = store.recordingSerials.contains(target.serial)
-                        Label(recording ? "停止录屏" : "录屏", systemImage: recording ? "stop.circle.fill" : "record.circle")
+                        Label(recording ? L10n.pick("停止录屏", "Stop Rec", language: lang) : L10n.pick("录屏", "Record", language: lang), systemImage: recording ? "stop.circle.fill" : "record.circle")
                     }
                     .buttonStyle(.bordered)
                     .tint(store.recordingSerials.contains(target.serial) ? .red : nil)
@@ -184,22 +185,22 @@ struct ADBDebugSheet: View {
                     Button {
                         Task { await store.exportBugreport(for: target) }
                     } label: {
-                        Label("导出 Bugreport", systemImage: "ladybug")
+                        Label(L10n.pick("导出 Bugreport", "Bugreport", language: lang), systemImage: "ladybug")
                     }
                     .buttonStyle(.bordered)
 
                     Menu {
-                        Button("常规重启") {
+                        Button(L10n.pick("常规重启", "Reboot", language: lang)) {
                             Task { await store.rebootDevice(target) }
                         }
-                        Button("重启到 Recovery") {
+                        Button(L10n.pick("重启到 Recovery", "Reboot to Recovery", language: lang)) {
                             Task { await store.rebootDevice(target, mode: "recovery") }
                         }
-                        Button("重启到 Bootloader") {
+                        Button(L10n.pick("重启到 Bootloader", "Reboot to Bootloader", language: lang)) {
                             Task { await store.rebootDevice(target, mode: "bootloader") }
                         }
                     } label: {
-                        Label("重启设备", systemImage: "arrow.trianglehead.2.counterclockwise")
+                        Label(L10n.pick("重启设备", "Reboot", language: lang), systemImage: "arrow.trianglehead.2.counterclockwise")
                     }
                     .menuStyle(.borderedButton)
                     .fixedSize()
@@ -207,22 +208,22 @@ struct ADBDebugSheet: View {
                 .padding(8)
             }
 
-            GroupBox("文本快捷输入（Mac → 设备）") {
+            GroupBox(L10n.pick("文本快捷输入（Mac → 设备）", "Quick Text Input (Mac → Device)", language: lang)) {
                 HStack(spacing: 8) {
-                    TextField("输入要发送到当前焦点输入框的文本...", text: $inputText)
+                    TextField(L10n.pick("输入要发送到当前焦点输入框的文本...", "Text to send to focused input...", language: lang), text: $inputText)
                         .textFieldStyle(.roundedBorder)
-                    Button("发送") {
+                    Button(L10n.pick("发送", "Send", language: lang)) {
                         let text = inputText
                         Task { await store.sendText(text, to: target) }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(inputText.isEmpty)
 
-                    Button("发送 Mac 剪贴板") {
+                    Button(L10n.pick("发送 Mac 剪贴板", "Send Clipboard", language: lang)) {
                         if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
                             Task { await store.sendText(clip, to: target) }
                         } else {
-                            store.showToast("Mac 剪贴板为空")
+                            store.showToast(L10n.pick("Mac 剪贴板为空", "Mac clipboard is empty", language: lang))
                         }
                     }
                     .buttonStyle(.bordered)
@@ -230,20 +231,20 @@ struct ADBDebugSheet: View {
                 .padding(8)
             }
 
-            GroupBox("当前前台 Activity") {
+            GroupBox(L10n.pick("当前前台 Activity", "Foreground Activity", language: lang)) {
                 HStack(spacing: 8) {
-                    Button("获取前台 Activity") {
+                    Button(L10n.pick("获取前台 Activity", "Fetch Activity", language: lang)) {
                         Task {
                             if let activity = await store.getForegroundActivity(for: target) {
                                 foregroundActivity = activity
                             } else {
-                                foregroundActivity = "未检测到前台 Activity"
+                                foregroundActivity = L10n.pick("未检测到前台 Activity", "No foreground activity found", language: lang)
                             }
                         }
                     }
                     .buttonStyle(.bordered)
 
-                    Text(foregroundActivity.isEmpty ? "点击左侧按钮读取" : foregroundActivity)
+                    Text(foregroundActivity.isEmpty ? L10n.pick("点击左侧按钮读取", "Click Fetch to inspect", language: lang) : foregroundActivity)
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(foregroundActivity.isEmpty ? .secondary : .primary)
                         .textSelection(.enabled)
@@ -255,14 +256,14 @@ struct ADBDebugSheet: View {
                 .padding(8)
             }
 
-            GroupBox("常用系统按键") {
+            GroupBox(L10n.pick("常用系统按键", "Hardware Keys", language: lang)) {
                 HStack(spacing: 10) {
-                    keyButton("返回 (Back)", keyCode: "4")
-                    keyButton("主页 (Home)", keyCode: "3")
-                    keyButton("多任务 (Recents)", keyCode: "187")
-                    keyButton("电源键 (Power)", keyCode: "26")
-                    keyButton("音量+", keyCode: "24")
-                    keyButton("音量-", keyCode: "25")
+                    keyButton(L10n.pick("返回 (Back)", "Back", language: lang), keyCode: "4")
+                    keyButton(L10n.pick("主页 (Home)", "Home", language: lang), keyCode: "3")
+                    keyButton(L10n.pick("多任务 (Recents)", "Recents", language: lang), keyCode: "187")
+                    keyButton(L10n.pick("电源键 (Power)", "Power", language: lang), keyCode: "26")
+                    keyButton(L10n.pick("音量+", "Vol+", language: lang), keyCode: "24")
+                    keyButton(L10n.pick("音量-", "Vol-", language: lang), keyCode: "25")
                 }
                 .padding(8)
             }

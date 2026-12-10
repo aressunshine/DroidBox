@@ -122,7 +122,7 @@ struct ContentView: View {
                             .foregroundStyle(store.envStatus.isReady ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.orange))
                         Text(store.envStatus.isReady
                              ? "\(store.storageMode.displayName) · \(store.hostArch)"
-                             : "点击立即初始化 ›")
+                             : L10n.pick("点击立即初始化 ›", "Click to Initialize ›", language: store.appLanguage))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -161,7 +161,9 @@ struct ContentView: View {
             .frame(width: 36, height: 36)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(store.isInitializingEnvironment ? "正在初始化 Android 运行环境..." : "需要初始化 Android 运行环境")
+                Text(store.isInitializingEnvironment
+                     ? L10n.pick("正在初始化 Android 运行环境...", "Initializing Android Environment...", language: store.appLanguage)
+                     : L10n.pick("需要初始化 Android 运行环境", "Android Environment Setup Required", language: store.appLanguage))
                     .font(.subheadline.weight(.semibold))
                 if store.isInitializingEnvironment {
                     HStack(spacing: 8) {
@@ -173,7 +175,7 @@ struct ContentView: View {
                             .lineLimit(1)
                     }
                 } else {
-                    Text("缺少核心命令行工具或模拟器组件，初始化后即可下载镜像并启动设备。")
+                    Text(L10n.pick("缺少核心命令行工具或模拟器组件，初始化后即可下载镜像并启动设备。", "Missing CLI tools or emulator. Initialize to download images and start devices.", language: store.appLanguage))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -181,7 +183,9 @@ struct ContentView: View {
 
             Spacer()
 
-            Button(store.isInitializingEnvironment ? "查看进度" : "立即初始化环境") {
+            Button(store.isInitializingEnvironment
+                   ? L10n.pick("查看进度", "View Progress", language: store.appLanguage)
+                   : L10n.pick("立即初始化环境", "Initialize Now", language: store.appLanguage)) {
                 store.showOnboardingSheet = true
             }
             .buttonStyle(.borderedProminent)
@@ -223,17 +227,17 @@ struct ContentView: View {
             HStack {
                 HStack(spacing: 6) {
                     Circle().fill(Color.green).frame(width: 7, height: 7)
-                    Text("底层 CLI 实时输出")
+                    Text(L10n.pick("底层 CLI 实时输出", "Live CLI Output", language: store.appLanguage))
                         .font(.caption.weight(.semibold))
                 }
                 Spacer()
-                Button("清空") {
+                Button(L10n.pick("清空", "Clear", language: store.appLanguage)) {
                     store.consoleLines.removeAll()
                 }
                 .buttonStyle(.borderless)
                 .font(.caption)
 
-                Button("收起") {
+                Button(L10n.pick("收起", "Hide", language: store.appLanguage)) {
                     withAnimation(.snappy) {
                         store.showConsoleDrawer = false
                     }

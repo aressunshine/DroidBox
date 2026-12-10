@@ -417,8 +417,12 @@ final class DroidBoxStore {
             if let serial = runningMap[name] {
                 state = .running(serial: serial)
                 avdLaunchErrors.removeValue(forKey: name)
-            } else if let existing = avds.first(where: { $0.name == name }), case .starting = existing.state {
+            } else if let existing = avds.first(where: { $0.name == name }),
+                      case .starting = existing.state,
+                      launchedProcesses[name]?.isRunning == true {
                 state = .starting
+            } else {
+                launchedProcesses.removeValue(forKey: name)
             }
             let avdFolder = avdBaseURL.appendingPathComponent("\(name).avd", isDirectory: true)
             let diskBytes = envManager.directorySize(at: avdFolder)
@@ -1002,6 +1006,22 @@ final class DroidBoxStore {
                 Task { @MainActor in self?.appendLog(line) }
             }
             launchedProcesses[avd.name] = proc
+            proc.terminationHandler = { [weak self] terminatedProc in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.launchedProcesses.removeValue(forKey: avd.name)
+                    if let idx = self.avds.firstIndex(where: { $0.name == avd.name }) {
+                        if case .starting = self.avds[idx].state, terminatedProc.terminationStatus != 0 {
+                            self.avdLaunchErrors[avd.name] = Self.diagnoseEmulatorFailure(
+                                lines: recentLines.all(),
+                                exitCode: terminatedProc.terminationStatus
+                            )
+                        }
+                        self.avds[idx].state = .stopped
+                    }
+                    await self.refreshAVDs()
+                }
+            }
             Task {
                 try? await Task.sleep(for: .seconds(2))
                 if !proc.isRunning && proc.terminationStatus != 0 {
@@ -1358,11 +1378,14 @@ final class DroidBoxStore {
               res.exitCode == 0 else {
             return []
         }
+        return Self.parseSnapshots(from: res.stdout)
+    }
 
+    nonisolated static func parseSnapshots(from output: String) -> [AVDSnapshot] {
         var snapshots: [AVDSnapshot] = []
-        for rawLine in res.stdout.components(separatedBy: .newlines) {
+        for rawLine in output.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("List of") || line.hasPrefix("ID") || line.hasPrefix("OK") || line.hasPrefix("-") {
+            if line.isEmpty || line.hasPrefix("List of") || line.hasPrefix("ID") || line.hasPrefix("OK") || line.hasPrefix("---") {
                 continue
             }
             let cols = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
@@ -1862,7 +1885,8 @@ final class DroidBoxStore {
 
     func listRemoteFiles(at path: String, on target: ADBTarget) async -> [RemoteFileItem] {
         let normalized = path.isEmpty ? "/sdcard" : path
-        guard let res = await runADB(serial: target.serial, arguments: ["shell", "ls", "-la", normalized], logCommand: false),
+        let dirPath = normalized.hasSuffix("/") ? normalized : "\(normalized)/"
+        guard let res = await runADB(serial: target.serial, arguments: ["shell", "ls", "-la", dirPath], logCommand: false),
               res.exitCode == 0 else {
             return []
         }
@@ -2201,13 +2225,14 @@ final class DroidBoxStore {
     }
 
     func applyNSAppearance() {
-        switch appAppearance {
-        case .system:
-            NSApp?.appearance = nil
-        case .light:
-            NSApp?.appearance = NSAppearance(named: .aqua)
-        case .dark:
-            NSApp?.appearance = NSAppearance(named: .darkAqua)
+        let target: NSAppearance? = switch appAppearance {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+        NSApp?.appearance = target
+        for window in NSApp?.windows ?? [] {
+            window.appearance = target
         }
     }
 

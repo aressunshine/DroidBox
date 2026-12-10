@@ -26,7 +26,7 @@ struct SystemImagesView: View {
                                 .background(Color.green.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
                                 .foregroundStyle(.green)
 
-                            Text("已自动匹配当前 Mac 架构原生加速镜像（折叠屏复用「手机 / 折叠」镜像）")
+                            Text(L10n.pick("已自动匹配当前 Mac 架构原生加速镜像（折叠屏复用「手机 / 折叠」镜像）", "Auto-matched native images for this Mac architecture", language: store.appLanguage))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -40,9 +40,9 @@ struct SystemImagesView: View {
                     }
 
                     HStack(spacing: 12) {
-                        Picker("设备形态", selection: $selectedFormFactor) {
+                        Picker("Form", selection: $selectedFormFactor) {
                             ForEach(ImageFormFactor.allCases) { factor in
-                                Text(factor.rawValue).tag(factor)
+                                Text(factor.localizedTitle).tag(factor)
                             }
                         }
                         .pickerStyle(.menu)
@@ -50,9 +50,9 @@ struct SystemImagesView: View {
 
                         Spacer()
 
-                        Picker("类型", selection: $selectedTag) {
+                        Picker("Tag", selection: $selectedTag) {
                             ForEach(ImageTag.allCases) { tag in
-                                Text(tag.rawValue).tag(tag)
+                                Text(tag.localizedTitle).tag(tag)
                             }
                         }
                         .pickerStyle(.segmented)
@@ -83,13 +83,13 @@ struct SystemImagesView: View {
             Image(systemName: "shippingbox.and.arrow.backward")
                 .font(.system(size: 34))
                 .foregroundStyle(.orange)
-            Text("未检测到 Android CLI (cmdline-tools)")
+            Text(L10n.pick("未检测到 Android CLI (cmdline-tools)", "Android CLI (cmdline-tools) Not Found", language: store.appLanguage))
                 .font(.headline)
-            Text("需要先完成环境初始化，才能在线获取和下载系统镜像。")
+            Text(L10n.pick("需要先完成环境初始化，才能在线获取和下载系统镜像。", "Initialize the environment first to browse and download system images.", language: store.appLanguage))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button("立即初始化环境") {
+            Button(L10n.pick("立即初始化环境", "Initialize Now", language: store.appLanguage)) {
                 store.showOnboardingSheet = true
             }
             .buttonStyle(.borderedProminent)
@@ -107,13 +107,13 @@ struct SystemImagesView: View {
                     HStack(spacing: 8) {
                         Text(pkg.title)
                             .font(.headline)
-                        Text(pkg.formFactor.rawValue)
+                        Text(pkg.formFactor.localizedTitle)
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
                             .foregroundStyle(Color.accentColor)
-                        Text(pkg.tag.rawValue)
+                        Text(pkg.tag.localizedTitle)
                             .font(.caption2.weight(.medium))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)

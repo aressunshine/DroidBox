@@ -194,6 +194,18 @@ enum ImageFormFactor: String, CaseIterable, Identifiable {
     case autoXR = "车机 / XR"
 
     var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .all: return L10n.pick("全部形态", "All Form Factors")
+        case .phone: return L10n.pick("手机 / 折叠", "Phone / Foldable")
+        case .tablet: return L10n.pick("平板", "Tablet")
+        case .desktop: return L10n.pick("桌面", "Desktop")
+        case .tv: return "TV"
+        case .wear: return L10n.pick("手表", "Wear OS")
+        case .autoXR: return L10n.pick("车机 / XR", "Auto / XR")
+        }
+    }
 }
 
 enum ImageTag: String, CaseIterable, Identifiable {
@@ -204,6 +216,16 @@ enum ImageTag: String, CaseIterable, Identifiable {
     case other = "其他"
 
     var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .all: return L10n.pick("全部", "All")
+        case .googlePlay: return "Google Play"
+        case .googleAPIs: return "Google APIs"
+        case .aosp: return "AOSP"
+        case .other: return L10n.pick("其他", "Other")
+        }
+    }
 }
 
 struct SystemImagePackage: Identifiable, Equatable {
