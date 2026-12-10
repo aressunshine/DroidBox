@@ -28,12 +28,27 @@ for arg in "$@"; do
     esac
 done
 
+RAW_VERSION="${APP_VERSION:-}"
+if [ -z "$RAW_VERSION" ]; then
+    RAW_VERSION="$(git -C "$ROOT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
+fi
+RESOLVED_VERSION="${RAW_VERSION#v}"
+RESOLVED_VERSION="${RESOLVED_VERSION#V}"
+if [ -z "$RESOLVED_VERSION" ]; then
+    RESOLVED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT_DIR/Resources/Info.plist" 2>/dev/null || echo '1.0.0')"
+fi
+
+RESOLVED_BUILD="${BUILD_NUMBER:-}"
+if [ -z "$RESOLVED_BUILD" ]; then
+    RESOLVED_BUILD="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo '1')"
+fi
+
 ARCH_FLAGS=()
 if [ "$UNIVERSAL" = true ]; then
     ARCH_FLAGS=(--arch arm64 --arch x86_64)
-    echo "Building DroidBox (release, universal: arm64 + x86_64)..."
+    echo "Building DroidBox $RESOLVED_VERSION ($RESOLVED_BUILD) [release, universal: arm64 + x86_64]..."
 else
-    echo "Building DroidBox (release, native arch)..."
+    echo "Building DroidBox $RESOLVED_VERSION ($RESOLVED_BUILD) [release, native arch]..."
 fi
 
 swift build -c release "${ARCH_FLAGS[@]}" --package-path "$ROOT_DIR"
@@ -45,6 +60,9 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/DroidBox"
 cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $RESOLVED_VERSION" "$CONTENTS_DIR/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $RESOLVED_BUILD" "$CONTENTS_DIR/Info.plist"
+
 if [ -f "$ROOT_DIR/Resources/AppIcon.icns" ]; then
     cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
@@ -55,7 +73,7 @@ if command -v codesign >/dev/null 2>&1; then
         --entitlements "$ROOT_DIR/Resources/DroidBox.entitlements" "$APP_DIR" || true
 fi
 
-echo "Done: $APP_DIR"
+echo "Done: $APP_DIR (v$RESOLVED_VERSION, build $RESOLVED_BUILD)"
 
 if [ "$CREATE_DMG" = true ]; then
     STAGE_DIR="$(mktemp -d)"

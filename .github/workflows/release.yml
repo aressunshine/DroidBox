@@ -21,6 +21,8 @@ jobs:
         run: swift test
 
       - name: Build Universal DMG
+        env:
+          APP_VERSION: ${{ github.ref_name }}
         run: ./scripts/build_app.sh --dmg
 
       - name: Compute DMG SHA256
