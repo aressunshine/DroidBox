@@ -251,6 +251,16 @@ final class DroidBoxTests: XCTestCase {
         XCTAssertEqual(snaps[0].tag, "e2e_snap")
         XCTAssertEqual(snaps[0].sizeText, "68M")
     }
+
+    func testParseReleaseTagFromRedirectURL() {
+        XCTAssertEqual(
+            DroidBoxStore.parseReleaseTag(fromRedirectURL: URL(string: "https://github.com/aressunshine/DroidBox/releases/tag/v1.0.1")!),
+            "v1.0.1"
+        )
+        XCTAssertNil(
+            DroidBoxStore.parseReleaseTag(fromRedirectURL: URL(string: "https://github.com/aressunshine/DroidBox/releases")!)
+        )
+    }
 }
 
 final class MockCLIRunner: CLIRunning, @unchecked Sendable {

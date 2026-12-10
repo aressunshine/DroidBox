@@ -2348,61 +2348,96 @@ final class DroidBoxStore {
         appUpdateStatusMessage = nil
         defer { isCheckingAppUpdate = false }
 
-        guard let url = URL(string: "https://api.github.com/repos/aressunshine/DroidBox/releases/latest") else { return }
+        do {
+            if let apiInfo = try await fetchLatestReleaseFromAPI() {
+                handleFetchedRelease(apiInfo)
+                return
+            }
+            if let webInfo = try await fetchLatestReleaseFromWebRedirect() {
+                handleFetchedRelease(webInfo)
+                return
+            }
+            availableAppUpdate = nil
+            appUpdateStatusMessage = L10n.pick("暂无已发布的 GitHub Release 版本", "No published GitHub Releases yet", language: appLanguage)
+            showToast(L10n.pick("暂无已发布的 Release 版本", "No published Releases yet", language: appLanguage))
+        } catch {
+            appUpdateStatusMessage = L10n.pick("检查更新失败: \(error.localizedDescription)", "Update check failed: \(error.localizedDescription)", language: appLanguage)
+            showToast(L10n.pick("检查更新失败", "Update check failed", language: appLanguage))
+        }
+    }
+
+    private func handleFetchedRelease(_ info: AppUpdateInfo) {
+        if Self.isNewerVersion(info.latestVersion, than: currentAppVersion) {
+            availableAppUpdate = info
+            appUpdateStatusMessage = L10n.pick("发现新版本 v\(info.latestVersion)", "New version v\(info.latestVersion) available", language: appLanguage)
+            showToast(L10n.pick("发现新版本 v\(info.latestVersion)", "New version v\(info.latestVersion) available", language: appLanguage))
+        } else {
+            availableAppUpdate = nil
+            appUpdateStatusMessage = L10n.pick("当前已是最新版本 (v\(currentAppVersion))", "You're up to date (v\(currentAppVersion))", language: appLanguage)
+            showToast(L10n.pick("当前已是最新版本", "You're up to date", language: appLanguage))
+        }
+    }
+
+    private func fetchLatestReleaseFromAPI() async throws -> AppUpdateInfo? {
+        guard let url = URL(string: "https://api.github.com/repos/aressunshine/DroidBox/releases/latest") else { return nil }
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.timeoutInterval = 12
+        request.timeoutInterval = 10
 
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode == 404 {
-                availableAppUpdate = nil
-                appUpdateStatusMessage = "暂无已发布的 GitHub Release 版本"
-                showToast("暂无已发布的 Release 版本")
-                return
-            }
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let tagName = json["tag_name"] as? String,
-                  let htmlStr = json["html_url"] as? String,
-                  let htmlURL = URL(string: htmlStr) else {
-                appUpdateStatusMessage = "解析更新信息失败"
-                showToast("解析更新信息失败")
-                return
-            }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            // Fall back to web redirect on 403 rate-limit, 404, etc.
+            return nil
+        }
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tagName = json["tag_name"] as? String,
+              let htmlStr = json["html_url"] as? String,
+              let htmlURL = URL(string: htmlStr) else {
+            return nil
+        }
 
-            let latest = tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-            let notes = (json["body"] as? String) ?? ""
-            var dmgURL: URL? = nil
-            if let assets = json["assets"] as? [[String: Any]] {
-                for asset in assets {
-                    if let name = asset["name"] as? String,
-                       name.lowercased().hasSuffix(".dmg"),
-                       let dlStr = asset["browser_download_url"] as? String,
-                       let url = URL(string: dlStr) {
-                        dmgURL = url
-                        break
-                    }
+        let latest = tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        let notes = (json["body"] as? String) ?? ""
+        var dmgURL: URL? = nil
+        if let assets = json["assets"] as? [[String: Any]] {
+            for asset in assets {
+                if let name = asset["name"] as? String,
+                   name.lowercased().hasSuffix(".dmg"),
+                   let dlStr = asset["browser_download_url"] as? String,
+                   let url = URL(string: dlStr) {
+                    dmgURL = url
+                    break
                 }
             }
-
-            if Self.isNewerVersion(latest, than: currentAppVersion) {
-                availableAppUpdate = AppUpdateInfo(
-                    latestVersion: latest,
-                    releaseNotes: notes,
-                    htmlURL: htmlURL,
-                    dmgDownloadURL: dmgURL
-                )
-                appUpdateStatusMessage = "发现新版本 v\(latest)"
-                showToast("发现新版本 v\(latest)")
-            } else {
-                availableAppUpdate = nil
-                appUpdateStatusMessage = "当前已是最新版本 (v\(currentAppVersion))"
-                showToast("当前已是最新版本")
-            }
-        } catch {
-            appUpdateStatusMessage = "检查更新失败: \(error.localizedDescription)"
-            showToast("检查更新失败")
         }
+        return AppUpdateInfo(latestVersion: latest, releaseNotes: notes, htmlURL: htmlURL, dmgDownloadURL: dmgURL)
+    }
+
+    private func fetchLatestReleaseFromWebRedirect() async throws -> AppUpdateInfo? {
+        guard let url = URL(string: "https://github.com/aressunshine/DroidBox/releases/latest") else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 10
+
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let finalURL = response.url,
+              let tag = Self.parseReleaseTag(fromRedirectURL: finalURL) else {
+            return nil
+        }
+        let latest = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        let dmgURL = URL(string: "https://github.com/aressunshine/DroidBox/releases/download/\(tag)/DroidBox.dmg")
+        return AppUpdateInfo(
+            latestVersion: latest,
+            releaseNotes: "",
+            htmlURL: finalURL,
+            dmgDownloadURL: dmgURL
+        )
+    }
+
+    nonisolated static func parseReleaseTag(fromRedirectURL url: URL) -> String? {
+        guard url.path.contains("/releases/tag/") else { return nil }
+        let tag = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        return tag.isEmpty ? nil : tag
     }
 
     func openAppUpdateDownload() {
