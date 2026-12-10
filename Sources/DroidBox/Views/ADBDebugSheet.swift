@@ -13,6 +13,7 @@ struct ADBDebugSheet: View {
         case simulation = "状态与调试"
         case files = "文件浏览"
         case apps = "应用管理"
+        case performance = "性能监控"
         case logcat = "Logcat"
         var id: String { rawValue }
 
@@ -22,6 +23,7 @@ struct ADBDebugSheet: View {
             case .simulation: return L10n.pick("状态与调试", "Simulate")
             case .files: return L10n.pick("文件浏览", "Files")
             case .apps: return L10n.pick("应用管理", "Apps")
+            case .performance: return L10n.pick("性能监控", "Perf")
             case .logcat: return "Logcat"
             }
         }
@@ -57,6 +59,15 @@ struct ADBDebugSheet: View {
     @State private var apps: [InstalledApp] = []
     @State private var appSearch: String = ""
     @State private var isLoadingApps = false
+    @State private var permissionsApp: InstalledApp? = nil
+    @State private var appPermissions: [AppPermission] = []
+    @State private var isLoadingPermissions = false
+
+    // Performance monitor state
+    @State private var perfPackageName: String = ""
+    @State private var perfSamples: [AppPerformanceSnapshot] = []
+    @State private var isSamplingPerf = false
+    @State private var perfTask: Task<Void, Never>? = nil
 
     // Logcat state
     @State private var logcatLevel: LogcatLevel = .info
@@ -94,7 +105,7 @@ struct ADBDebugSheet: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 400)
+                .frame(width: 460)
 
                 if !isStandaloneWindow {
                     Button {
@@ -122,14 +133,20 @@ struct ADBDebugSheet: View {
                 filesTab
             case .apps:
                 appsTab
+            case .performance:
+                performanceTab
             case .logcat:
                 logcatTab
             }
         }
         .padding(20)
-        .frame(minWidth: 700, minHeight: 500)
+        .frame(minWidth: 720, minHeight: 500)
         .onDisappear {
             stopLogcat()
+            stopPerfSampling()
+        }
+        .sheet(item: $permissionsApp) { app in
+            permissionsSheet(for: app)
         }
     }
 
@@ -700,7 +717,13 @@ struct ADBDebugSheet: View {
                             .font(.system(.callout, design: .monospaced))
                             .lineLimit(1)
                         Spacer()
-                        Button("版本") {
+                        Button(L10n.pick("权限", "Perms", language: store.appLanguage)) {
+                            permissionsApp = app
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button(L10n.pick("版本", "Ver", language: store.appLanguage)) {
                             Task {
                                 if let info = await store.getAppVersionInfo(packageName: app.packageName, on: target) {
                                     store.showToast("\(app.packageName): \(info)")
@@ -822,6 +845,189 @@ struct ADBDebugSheet: View {
                 }
             }
         }
+    }
+
+    private var performanceTab: some View {
+        let lang = store.appLanguage
+        let latest = perfSamples.last
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                TextField(L10n.pick("输入要监控的应用包名（如 com.example.app）", "Target package name (e.g. com.example.app)", language: lang), text: $perfPackageName)
+                    .textFieldStyle(.roundedBorder)
+
+                if !apps.isEmpty {
+                    Menu(L10n.pick("选择应用", "Pick App", language: lang)) {
+                        ForEach(apps) { app in
+                            Button(app.packageName) {
+                                perfPackageName = app.packageName
+                            }
+                        }
+                    }
+                    .menuStyle(.borderedButton)
+                    .fixedSize()
+                }
+
+                Button(isSamplingPerf ? L10n.pick("停止采样", "Stop", language: lang) : L10n.pick("开始采样", "Start", language: lang)) {
+                    if isSamplingPerf {
+                        stopPerfSampling()
+                    } else {
+                        startPerfSampling()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(isSamplingPerf ? .orange : nil)
+                .disabled(perfPackageName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            HStack(spacing: 12) {
+                perfMetricCard(
+                    title: L10n.pick("内存 (PSS)", "Memory (PSS)", language: lang),
+                    value: latest.map { String(format: "%.1f MB", $0.memoryMB) } ?? "-",
+                    color: .blue
+                )
+                perfMetricCard(
+                    title: "CPU",
+                    value: latest.map { String(format: "%.1f%%", $0.cpuPercent) } ?? "-",
+                    color: .green
+                )
+                perfMetricCard(
+                    title: L10n.pick("掉帧 (Janky)", "Janky Frames", language: lang),
+                    value: latest.map { "\($0.jankyFrames) / \($0.totalFrames)" } ?? "-",
+                    color: .orange
+                )
+            }
+
+            GroupBox(L10n.pick("内存采样趋势（最近 20 次）", "Memory Trend (Last 20 Samples)", language: lang)) {
+                if perfSamples.isEmpty {
+                    Text(L10n.pick("点击「开始采样」每 2 秒采集一次性能指标", "Click Start to sample metrics every 2 seconds", language: lang))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                } else {
+                    let maxMem = max(perfSamples.map(\.memoryMB).max() ?? 100, 50)
+                    HStack(alignment: .bottom, spacing: 6) {
+                        ForEach(Array(perfSamples.enumerated()), id: \.offset) { _, sample in
+                            let ratio = CGFloat(sample.memoryMB / maxMem)
+                            VStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Color.blue.opacity(0.75))
+                                    .frame(width: 18, height: max(8, ratio * 130))
+                            }
+                        }
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 160, alignment: .bottomLeading)
+                    .padding(10)
+                }
+            }
+
+            Spacer()
+        }
+        .task {
+            if apps.isEmpty {
+                await reloadApps()
+            }
+            if perfPackageName.isEmpty, let first = apps.first {
+                perfPackageName = first.packageName
+            }
+        }
+    }
+
+    private func perfMetricCard(title: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.title3.weight(.semibold).monospacedDigit())
+                .foregroundStyle(color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
+    }
+
+    private func permissionsSheet(for app: InstalledApp) -> some View {
+        let lang = store.appLanguage
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.pick("运行时权限管理", "Runtime Permissions", language: lang))
+                        .font(.headline)
+                    Text(app.packageName)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(L10n.pick("关闭", "Close", language: lang)) {
+                    permissionsApp = nil
+                }
+                .buttonStyle(.borderless)
+            }
+
+            if isLoadingPermissions {
+                ProgressView(L10n.pick("正在读取权限...", "Loading permissions...", language: lang))
+                    .frame(maxWidth: .infinity, minHeight: 220)
+            } else if appPermissions.isEmpty {
+                Text(L10n.pick("未检测到运行时权限", "No runtime permissions found", language: lang))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 220)
+            } else {
+                List($appPermissions) { $perm in
+                    Toggle(isOn: Binding(
+                        get: { perm.isGranted },
+                        set: { newVal in
+                            let permName = perm.name
+                            perm.isGranted = newVal
+                            Task {
+                                let ok = await store.setAppPermission(permName, granted: newVal, packageName: app.packageName, on: target)
+                                if !ok, let idx = appPermissions.firstIndex(where: { $0.name == permName }) {
+                                    appPermissions[idx].isGranted = !newVal
+                                }
+                            }
+                        }
+                    )) {
+                        Text(perm.name)
+                            .font(.system(.caption, design: .monospaced))
+                    }
+                }
+                .frame(height: 260)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .task {
+            isLoadingPermissions = true
+            appPermissions = await store.listAppPermissions(packageName: app.packageName, on: target)
+            isLoadingPermissions = false
+        }
+    }
+
+    private func startPerfSampling() {
+        stopPerfSampling()
+        let pkg = perfPackageName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pkg.isEmpty else { return }
+        isSamplingPerf = true
+        perfTask = Task {
+            while !Task.isCancelled {
+                let sample = await store.fetchPerformanceSnapshot(for: pkg, on: target)
+                perfSamples.append(sample)
+                if perfSamples.count > 20 {
+                    perfSamples.removeFirst(perfSamples.count - 20)
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func stopPerfSampling() {
+        perfTask?.cancel()
+        perfTask = nil
+        isSamplingPerf = false
     }
 
     private func reloadFiles() async {

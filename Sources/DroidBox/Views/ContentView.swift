@@ -68,6 +68,32 @@ struct ContentView: View {
         .sheet(isPresented: $store.showOnboardingSheet) {
             OnboardingSheet(store: store)
         }
+        .alert(
+            L10n.pick("APK 安装冲突处理", "APK Install Conflict", language: store.appLanguage),
+            isPresented: Binding(
+                get: { store.pendingAPKReinstall != nil },
+                set: { if !$0 { store.pendingAPKReinstall = nil } }
+            ),
+            presenting: store.pendingAPKReinstall
+        ) { pending in
+            if pending.isDowngrade {
+                Button(L10n.pick("允许降级安装 (-r -d)", "Allow Downgrade (-r -d)", language: store.appLanguage)) {
+                    store.pendingAPKReinstall = nil
+                    Task { await store.installAPK(url: pending.url, on: pending.target, allowDowngrade: true) }
+                }
+            }
+            if pending.packageName != nil {
+                Button(L10n.pick("卸载旧版并重装", "Uninstall & Reinstall", language: store.appLanguage), role: .destructive) {
+                    store.pendingAPKReinstall = nil
+                    Task { await store.uninstallAndReinstallAPK(pending) }
+                }
+            }
+            Button(L10n.pick("取消", "Cancel", language: store.appLanguage), role: .cancel) {
+                store.pendingAPKReinstall = nil
+            }
+        } message: { pending in
+            Text(pending.message)
+        }
     }
 
     private var sidebar: some View {

@@ -50,6 +50,7 @@ final class DroidBoxStore {
     var isCheckingAppUpdate: Bool = false
     var availableAppUpdate: AppUpdateInfo? = nil
     var appUpdateStatusMessage: String? = nil
+    var pendingAPKReinstall: PendingAPKReinstall? = nil
     var recordingAVDNames: Set<String> = []
     var recordingSerials: Set<String> = []
     var avdLaunchErrors: [String: String] = [:]
@@ -213,13 +214,80 @@ final class DroidBoxStore {
     }
 
     func showToast(_ message: String) {
-        toastMessage = message
+        let localized = appLanguage.resolvesToEnglish ? Self.translateToastToEnglish(message) : message
+        toastMessage = localized
         Task {
             try? await Task.sleep(for: .seconds(3.5))
-            if toastMessage == message {
+            if toastMessage == localized {
                 toastMessage = nil
             }
         }
+    }
+
+    nonisolated static func translateToastToEnglish(_ msg: String) -> String {
+        let exactMap: [String: String] = [
+            "请先启动模拟器再安装 APK": "Start an emulator before installing an APK",
+            "请先启动模拟器": "Please start an emulator first",
+            "请先停止模拟器再克隆": "Stop the emulator before cloning",
+            "请先停止模拟器再清理用户数据": "Stop the emulator before wiping user data",
+            "当前没有已连接的设备": "No connected devices found",
+            "当前没有正在运行的模拟器": "No running emulators",
+            "ADB 服务已重启": "ADB server restarted",
+            "ADB 重启失败，请查看终端日志": "Failed to restart ADB server",
+            "未找到 adb 可执行文件": "adb executable not found",
+            "未找到 emulator 可执行文件，请检查 SDK 环境": "emulator executable not found",
+            "未找到 sdkmanager 命令": "sdkmanager not found",
+            "SDK 组件已更新到最新版本": "SDK tools are up to date",
+            "SDK 更新完成（部分组件可能无更新）": "SDK update finished",
+            "已清除全局代理": "Dynamic HTTP proxy cleared",
+            "清除全局代理失败": "Failed to clear HTTP proxy",
+            "设置全局代理失败": "Failed to set HTTP proxy",
+            "已发送文本到设备": "Text sent to device",
+            "发送文本失败": "Failed to send text",
+            "开始录屏，再次点击停止并保存": "Recording started; click again to stop and save",
+            "导出录屏失败": "Failed to export screen recording",
+            "截屏失败": "Screenshot failed",
+            "保存快照失败": "Failed to save snapshot",
+            "恢复快照失败": "Failed to load snapshot",
+            "删除快照失败": "Failed to delete snapshot",
+            "已恢复真实电量状态": "Restored real battery state",
+            "已开启深色模式": "Dark mode enabled",
+            "已关闭深色模式": "Dark mode disabled",
+            "切换深色模式失败": "Failed to toggle dark mode",
+            "无线配对成功": "Wireless pairing succeeded",
+            "无线配对失败，请确认 IP:端口 与配对码": "Wireless pairing failed; check IP:port and code",
+            "导出 APK 失败": "Failed to export APK",
+            "导出 Bugreport 失败": "Failed to export Bugreport",
+            "正在生成 Bugreport（可能需要数十秒）...": "Generating Bugreport (may take a moment)...",
+            "重启设备失败": "Failed to reboot device",
+            "模拟器启动失败，请查看诊断提示": "Emulator failed to start; see diagnostics"
+        ]
+        if let mapped = exactMap[msg] { return mapped }
+
+        let prefixMap: [(String, String)] = [
+            ("已安装 ", "Installed "),
+            ("已取消下载 ", "Canceled download: "),
+            ("已卸载 ", "Uninstalled "),
+            ("已删除 ", "Deleted "),
+            ("已克隆为 ", "Cloned as "),
+            ("已创建模拟器 ", "Created emulator "),
+            ("截图已保存到桌面: ", "Screenshot saved to Desktop: "),
+            ("录屏已保存到桌面: ", "Recording saved to Desktop: "),
+            ("Bugreport 已保存到桌面: ", "Bugreport saved to Desktop: "),
+            ("已导出 APK 到桌面: ", "Exported APK to Desktop: "),
+            ("APK 安装成功: ", "Installed APK: "),
+            ("文件传输失败: ", "Failed to push file: "),
+            ("已传至 ", "Pushed to "),
+            ("已连接无线设备 ", "Connected wireless device "),
+            ("无线连接失败: ", "Failed to connect: "),
+            ("已断开 ", "Disconnected "),
+            ("已设置全局代理: ", "Set HTTP proxy: "),
+            ("已应用调试预设", "Applied preset ")
+        ]
+        for (zhPrefix, enPrefix) in prefixMap where msg.hasPrefix(zhPrefix) {
+            return enPrefix + String(msg.dropFirst(zhPrefix.count))
+        }
+        return msg
     }
 
     func refreshAll(userInitiated: Bool = false) {
@@ -1166,29 +1234,11 @@ final class DroidBoxStore {
     }
 
     func installAPK(url: URL, on avd: AVDDevice) async {
-        guard let serial = avd.state.serial, let adbPath = envManager.adbPath(for: storageMode) else {
+        guard let target = avd.adbTarget else {
             showToast("请先启动模拟器再安装 APK")
             return
         }
-
-        let env = envManager.buildEnvironment(for: storageMode)
-        appendLog("$ adb -s \(serial) install -r \(url.path)")
-        do {
-            let res = try await runner.run(
-                executablePath: adbPath,
-                arguments: ["-s", serial, "install", "-r", url.path],
-                environment: env
-            ) { [weak self] line in
-                Task { @MainActor in self?.appendLog(line) }
-            }
-            if res.exitCode == 0 {
-                showToast("APK 安装成功: \(url.lastPathComponent)")
-            } else {
-                showToast("APK 安装失败: \(res.combinedOutput)")
-            }
-        } catch {
-            showToast("APK 安装出错: \(error.localizedDescription)")
-        }
+        await installAPK(url: url, on: target)
     }
 
     func takeScreenshot(of avd: AVDDevice) async {
@@ -1784,26 +1834,198 @@ final class DroidBoxStore {
         showToast("已断开 \(serial)")
     }
 
-    func installAPK(url: URL, on target: ADBTarget) async {
+    func installAPK(url: URL, on target: ADBTarget, allowDowngrade: Bool = false) async {
         guard let adbPath = envManager.adbPath(for: storageMode) else { return }
         let env = envManager.buildEnvironment(for: storageMode)
-        appendLog("$ adb -s \(target.serial) install -r \(url.path)")
+        let installFlags = allowDowngrade ? ["install", "-r", "-d"] : ["install", "-r"]
+        appendLog("$ adb -s \(target.serial) \(installFlags.joined(separator: " ")) \(url.path)")
         do {
             let res = try await runner.run(
                 executablePath: adbPath,
-                arguments: ["-s", target.serial, "install", "-r", url.path],
+                arguments: ["-s", target.serial] + installFlags + [url.path],
                 environment: env
             ) { [weak self] line in
                 Task { @MainActor in self?.appendLog(line) }
             }
             if res.exitCode == 0 {
-                showToast("APK 安装成功: \(url.lastPathComponent)")
+                showToast(L10n.pick("APK 安装成功: \(url.lastPathComponent)", "Installed APK: \(url.lastPathComponent)", language: appLanguage))
             } else {
-                showToast("APK 安装失败: \(res.combinedOutput)")
+                let failure = Self.classifyAPKInstallFailure(res.combinedOutput)
+                let pkgName = Self.extractPackageNameFromInstallError(res.combinedOutput)
+                switch failure {
+                case .downgrade:
+                    pendingAPKReinstall = PendingAPKReinstall(
+                        url: url,
+                        target: target,
+                        packageName: pkgName,
+                        isDowngrade: true,
+                        message: L10n.pick(
+                            "检测到版本号低于设备已安装版本（INSTALL_FAILED_VERSION_DOWNGRADE），可尝试降级覆盖或卸载重装。",
+                            "Installed version is newer than this APK (INSTALL_FAILED_VERSION_DOWNGRADE). Allow downgrade or uninstall first?",
+                            language: appLanguage
+                        )
+                    )
+                case .signatureMismatch:
+                    pendingAPKReinstall = PendingAPKReinstall(
+                        url: url,
+                        target: target,
+                        packageName: pkgName,
+                        isDowngrade: false,
+                        message: L10n.pick(
+                            "检测到签名冲突（INSTALL_FAILED_UPDATE_INCOMPATIBLE），需要卸载设备上的旧版应用后再安装。",
+                            "Signature mismatch (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Uninstall the existing app and reinstall?",
+                            language: appLanguage
+                        )
+                    )
+                case .other:
+                    showToast(L10n.pick("APK 安装失败: \(res.combinedOutput)", "APK install failed: \(res.combinedOutput)", language: appLanguage))
+                }
             }
         } catch {
-            showToast("APK 安装出错: \(error.localizedDescription)")
+            showToast(L10n.pick("APK 安装出错: \(error.localizedDescription)", "APK install error: \(error.localizedDescription)", language: appLanguage))
         }
+    }
+
+    enum APKInstallFailureKind: Equatable {
+        case downgrade
+        case signatureMismatch
+        case other
+    }
+
+    nonisolated static func classifyAPKInstallFailure(_ output: String) -> APKInstallFailureKind {
+        if output.contains("INSTALL_FAILED_VERSION_DOWNGRADE") {
+            return .downgrade
+        }
+        if output.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") ||
+            output.contains("INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES") ||
+            output.contains("signatures do not match") {
+            return .signatureMismatch
+        }
+        return .other
+    }
+
+    nonisolated static func extractPackageNameFromInstallError(_ output: String) -> String? {
+        let patterns = [
+            #"Package\s+([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)"#,
+            #"package\s+([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)"#
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               let match = regex.firstMatch(in: output, range: NSRange(output.startIndex..., in: output)),
+               let range = Range(match.range(at: 1), in: output) {
+                return String(output[range])
+            }
+        }
+        return nil
+    }
+
+    func uninstallAndReinstallAPK(_ pending: PendingAPKReinstall) async {
+        guard let pkg = pending.packageName, !pkg.isEmpty else {
+            showToast(L10n.pick("未能识别包名，请在「应用管理」中手动卸载后重试", "Package name not detected; uninstall manually in Apps tab", language: appLanguage))
+            return
+        }
+        _ = await runADB(serial: pending.target.serial, arguments: ["uninstall", pkg])
+        await installAPK(url: pending.url, on: pending.target)
+    }
+
+    // MARK: - App Permissions & Lightweight Performance Monitor
+
+    func listAppPermissions(packageName: String, on target: ADBTarget) async -> [AppPermission] {
+        guard let res = await runADB(serial: target.serial, arguments: ["shell", "dumpsys", "package", packageName], logCommand: false),
+              res.exitCode == 0 else {
+            return []
+        }
+        return Self.parseRuntimePermissions(from: res.stdout)
+    }
+
+    nonisolated static func parseRuntimePermissions(from dumpsysPackageOutput: String) -> [AppPermission] {
+        var inRuntimeSection = false
+        var permissions: [AppPermission] = []
+        var seen: Set<String> = []
+
+        for rawLine in dumpsysPackageOutput.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("runtime permissions:") {
+                inRuntimeSection = true
+                continue
+            }
+            if inRuntimeSection {
+                if trimmed.isEmpty || (!trimmed.contains("granted=") && !trimmed.hasPrefix("android.permission.")) {
+                    if !permissions.isEmpty { break }
+                    continue
+                }
+                if let colonIdx = trimmed.firstIndex(of: ":") {
+                    let name = String(trimmed[..<colonIdx]).trimmingCharacters(in: .whitespaces)
+                    let granted = trimmed.contains("granted=true")
+                    if !name.isEmpty, seen.insert(name).inserted {
+                        permissions.append(AppPermission(name: name, isGranted: granted))
+                    }
+                }
+            }
+        }
+        return permissions.sorted { $0.name < $1.name }
+    }
+
+    func setAppPermission(_ permission: String, granted: Bool, packageName: String, on target: ADBTarget) async -> Bool {
+        let action = granted ? "grant" : "revoke"
+        guard let res = await runADB(serial: target.serial, arguments: ["shell", "pm", action, packageName, permission]),
+              res.exitCode == 0 else {
+            showToast(L10n.pick("修改权限失败: \(permission)", "Failed to update permission: \(permission)", language: appLanguage))
+            return false
+        }
+        return true
+    }
+
+    func fetchPerformanceSnapshot(for packageName: String, on target: ADBTarget) async -> AppPerformanceSnapshot {
+        async let memRes = runADB(serial: target.serial, arguments: ["shell", "dumpsys", "meminfo", packageName], logCommand: false)
+        async let gfxRes = runADB(serial: target.serial, arguments: ["shell", "dumpsys", "gfxinfo", packageName], logCommand: false)
+        async let topRes = runADB(serial: target.serial, arguments: ["shell", "top", "-n", "1", "-b"], logCommand: false)
+
+        let memMB = Self.parseMemoryMB(from: (await memRes)?.stdout ?? "")
+        let frames = Self.parseJankyFrames(from: (await gfxRes)?.stdout ?? "")
+        let cpu = Self.parseCPUPercent(from: (await topRes)?.stdout ?? "", packageName: packageName)
+        return AppPerformanceSnapshot(memoryMB: memMB, cpuPercent: cpu, totalFrames: frames.total, jankyFrames: frames.janky)
+    }
+
+    nonisolated static func parseMemoryMB(from meminfoOutput: String) -> Double {
+        for rawLine in meminfoOutput.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("TOTAL PSS:") || line.hasPrefix("TOTAL:") {
+                let nums = line.split(whereSeparator: { !$0.isNumber }).compactMap { Double($0) }
+                if let kb = nums.first {
+                    return kb / 1024.0
+                }
+            }
+        }
+        return 0
+    }
+
+    nonisolated static func parseJankyFrames(from gfxOutput: String) -> (total: Int, janky: Int) {
+        var total = 0
+        var janky = 0
+        for rawLine in gfxOutput.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("Total frames rendered:") {
+                total = Int(line.split(whereSeparator: { !$0.isNumber }).first ?? "") ?? 0
+            } else if line.hasPrefix("Janky frames:") {
+                janky = Int(line.split(whereSeparator: { !$0.isNumber }).first ?? "") ?? 0
+            }
+        }
+        return (total, janky)
+    }
+
+    nonisolated static func parseCPUPercent(from topOutput: String, packageName: String) -> Double {
+        for rawLine in topOutput.components(separatedBy: .newlines) where rawLine.contains(packageName) {
+            let tokens = rawLine.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            // Standard toybox `top` columns include `%CPU` (index 8 or first float with % or decimal before MEM)
+            for token in tokens {
+                let clean = token.replacingOccurrences(of: "%", with: "")
+                if clean.contains("."), let val = Double(clean), val >= 0, val <= 800 {
+                    return val
+                }
+            }
+        }
+        return 0
     }
 
     func takeScreenshot(of target: ADBTarget) async {

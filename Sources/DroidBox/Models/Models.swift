@@ -119,6 +119,28 @@ struct AppUpdateInfo: Equatable {
     let dmgDownloadURL: URL?
 }
 
+struct AppPermission: Identifiable, Equatable {
+    var id: String { name }
+    let name: String
+    var isGranted: Bool
+}
+
+struct AppPerformanceSnapshot: Equatable {
+    let memoryMB: Double
+    let cpuPercent: Double
+    let totalFrames: Int
+    let jankyFrames: Int
+}
+
+struct PendingAPKReinstall: Identifiable, Equatable {
+    var id: String { "\(target.serial):\(url.path)" }
+    let url: URL
+    let target: ADBTarget
+    let packageName: String?
+    let isDowngrade: Bool
+    let message: String
+}
+
 struct DebugScenePreset: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
     var name: String

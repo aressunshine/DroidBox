@@ -261,6 +261,46 @@ final class DroidBoxTests: XCTestCase {
             DroidBoxStore.parseReleaseTag(fromRedirectURL: URL(string: "https://github.com/aressunshine/DroidBox/releases")!)
         )
     }
+
+    func testAPKFailureAndPermissionAndPerfParsers() {
+        XCTAssertEqual(
+            DroidBoxStore.classifyAPKInstallFailure("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]"),
+            .downgrade
+        )
+        XCTAssertEqual(
+            DroidBoxStore.classifyAPKInstallFailure("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package com.example.demo signatures do not match]"),
+            .signatureMismatch
+        )
+        XCTAssertEqual(
+            DroidBoxStore.extractPackageNameFromInstallError("Package com.example.demo signatures do not match"),
+            "com.example.demo"
+        )
+
+        let dumpsysPkg = """
+        runtime permissions:
+          android.permission.CAMERA: granted=true, flags=[ USER_SET ]
+          android.permission.READ_CONTACTS: granted=false
+        """
+        let perms = DroidBoxStore.parseRuntimePermissions(from: dumpsysPkg)
+        XCTAssertEqual(perms.count, 2)
+        XCTAssertEqual(perms[0].name, "android.permission.CAMERA")
+        XCTAssertTrue(perms[0].isGranted)
+        XCTAssertEqual(perms[1].name, "android.permission.READ_CONTACTS")
+        XCTAssertFalse(perms[1].isGranted)
+
+        let mem = DroidBoxStore.parseMemoryMB(from: "TOTAL PSS:   102400   TOTAL RSS: 120000")
+        XCTAssertEqual(mem, 100.0, accuracy: 0.1)
+
+        let frames = DroidBoxStore.parseJankyFrames(from: "Total frames rendered: 1200\nJanky frames: 24 (2.00%)")
+        XCTAssertEqual(frames.total, 1200)
+        XCTAssertEqual(frames.janky, 24)
+
+        let cpu = DroidBoxStore.parseCPUPercent(from: "1234 u0_a100 10 0 1.2G 80M 40M S 12.5 1.0 0:05.10 com.example.demo", packageName: "com.example.demo")
+        XCTAssertEqual(cpu, 12.5, accuracy: 0.1)
+
+        XCTAssertEqual(DroidBoxStore.translateToastToEnglish("ADB 服务已重启"), "ADB server restarted")
+        XCTAssertEqual(DroidBoxStore.translateToastToEnglish("已安装 Android 15"), "Installed Android 15")
+    }
 }
 
 final class MockCLIRunner: CLIRunning, @unchecked Sendable {
@@ -561,5 +601,40 @@ final class DroidBoxStoreMockTests: XCTestCase {
 
         store.setAppLanguage(.system)
         XCTAssertEqual(store.appLanguage, .system)
+    }
+
+    func testPermissionsAndPerfMonitorStoreFlows() async {
+        mockRunner.handler = { _, args in
+            if args.contains("meminfo") {
+                return CLIResult(exitCode: 0, stdout: "TOTAL PSS:   51200   TOTAL RSS: 60000", stderr: "")
+            }
+            if args.contains("gfxinfo") {
+                return CLIResult(exitCode: 0, stdout: "Total frames rendered: 500\nJanky frames: 10 (2.00%)", stderr: "")
+            }
+            if args.contains("top") {
+                return CLIResult(exitCode: 0, stdout: "100 u0_a1 10 0 1G 50M 20M R 8.5 0.5 0:01 com.example.demo", stderr: "")
+            }
+            if args.contains("package") {
+                return CLIResult(exitCode: 0, stdout: "runtime permissions:\n  android.permission.CAMERA: granted=false\n", stderr: "")
+            }
+            return CLIResult(exitCode: 0, stdout: "Success", stderr: "")
+        }
+
+        let target = ADBTarget(serial: "emulator-5554", displayName: "pixel_test", isEmulator: true)
+        let perms = await store.listAppPermissions(packageName: "com.example.demo", on: target)
+        XCTAssertEqual(perms.count, 1)
+        XCTAssertFalse(perms[0].isGranted)
+
+        let granted = await store.setAppPermission("android.permission.CAMERA", granted: true, packageName: "com.example.demo", on: target)
+        XCTAssertTrue(granted)
+        XCTAssertTrue(mockRunner.calls.contains {
+            $0.arguments == ["-s", "emulator-5554", "shell", "pm", "grant", "com.example.demo", "android.permission.CAMERA"]
+        })
+
+        let perf = await store.fetchPerformanceSnapshot(for: "com.example.demo", on: target)
+        XCTAssertEqual(perf.memoryMB, 50.0, accuracy: 0.1)
+        XCTAssertEqual(perf.totalFrames, 500)
+        XCTAssertEqual(perf.jankyFrames, 10)
+        XCTAssertEqual(perf.cpuPercent, 8.5, accuracy: 0.1)
     }
 }
