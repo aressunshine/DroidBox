@@ -78,10 +78,6 @@ final class DroidBoxStore {
         }
     }
 
-    isolated deinit {
-        pollTask?.cancel()
-    }
-
     private func loadSavedPreferences() {
         let defaults = UserDefaults.standard
         if let savedMode = defaults.string(forKey: "DroidBox.sdkMode") {
@@ -2054,6 +2050,8 @@ final class DroidBoxStore {
     }
 
     func terminateManagedProcessesIfNeeded() {
+        pollTask?.cancel()
+        pollTask = nil
         guard !keepEmulatorsAliveOnQuit else { return }
         for (_, proc) in launchedProcesses where proc.isRunning {
             proc.terminate()
