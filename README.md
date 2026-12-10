@@ -36,10 +36,19 @@ swift run
 # 运行单元测试
 swift test
 
-# 打包为 DroidBox.app（加 --dmg 可同时生成安装包）
+# 打包为 Universal (arm64 + x86_64) DroidBox.app / DroidBox.dmg
 ./scripts/build_app.sh
 ./scripts/build_app.sh --dmg
+
+# 仅构建本机单架构（更快）
+./scripts/build_app.sh --native
 ```
+
+## 分发与安装
+
+- **GitHub Releases 自动构建**：推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）后，[release.yml](.github/workflows/release.yml) 会自动运行测试并生成通用架构的 `DroidBox.dmg` 与 `.sha256` 校验文件。
+- **Homebrew Cask**：[Casks/droidbox.rb](Casks/droidbox.rb) 提供了 Cask 模板，发布首个 Release 后填入对应的 `version` 与 `sha256` 即可通过 Homebrew Tap 分发。
+- **未公证安装包说明**：若使用默认的 ad-hoc 签名分发，首次打开被 Gatekeeper 拦截时可执行 `xattr -cr /Applications/DroidBox.app` 或在「系统设置 → 隐私与安全性」中点击“仍要打开”。
 
 ## 项目结构
 

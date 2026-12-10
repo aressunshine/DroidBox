@@ -8,25 +8,38 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 CREATE_DMG=false
+UNIVERSAL=true
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+NOTARIZE_PROFILE="${NOTARIZE_PROFILE:-}"
 
 for arg in "$@"; do
     case "$arg" in
         --dmg)
             CREATE_DMG=true
             ;;
+        --native)
+            UNIVERSAL=false
+            ;;
         *)
             echo "Unknown option: $arg" >&2
-            echo "Usage: $0 [--dmg]" >&2
+            echo "Usage: $0 [--dmg] [--native]" >&2
             exit 1
             ;;
     esac
 done
 
-echo "Building DroidBox (release)..."
-swift build -c release --package-path "$ROOT_DIR"
+ARCH_FLAGS=()
+if [ "$UNIVERSAL" = true ]; then
+    ARCH_FLAGS=(--arch arm64 --arch x86_64)
+    echo "Building DroidBox (release, universal: arm64 + x86_64)..."
+else
+    echo "Building DroidBox (release, native arch)..."
+fi
 
-BIN_PATH="$(swift build -c release --show-bin-path --package-path "$ROOT_DIR")/DroidBox"
+swift build -c release "${ARCH_FLAGS[@]}" --package-path "$ROOT_DIR"
+
+BIN_DIR="$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path --package-path "$ROOT_DIR")"
+BIN_PATH="$BIN_DIR/DroidBox"
 
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
@@ -53,4 +66,11 @@ if [ "$CREATE_DMG" = true ]; then
     echo "Creating DMG at $DMG_PATH..."
     hdiutil create -volname "DroidBox" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"
     echo "Done: $DMG_PATH"
+
+    if [ -n "$NOTARIZE_PROFILE" ]; then
+        echo "Submitting $DMG_PATH for notarization (profile: $NOTARIZE_PROFILE)..."
+        xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARIZE_PROFILE" --wait
+        xcrun stapler staple "$DMG_PATH"
+        echo "Notarization complete: $DMG_PATH"
+    fi
 fi

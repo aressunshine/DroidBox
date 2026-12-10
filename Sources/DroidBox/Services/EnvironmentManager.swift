@@ -290,7 +290,7 @@ final class EnvironmentManager: @unchecked Sendable {
 
     func downloadAndInstallCmdlineTools(
         to sdkURL: URL,
-        runner: CLIRunner,
+        runner: any CLIRunning,
         onStatus: @Sendable (String) -> Void
     ) async throws {
         let fm = FileManager.default
@@ -391,7 +391,7 @@ final class EnvironmentManager: @unchecked Sendable {
 
     func downloadAndInstallTemurinJDK(
         majorVersion: Int,
-        runner: CLIRunner,
+        runner: any CLIRunning,
         onStatus: @Sendable (String) -> Void
     ) async throws {
         if let existing = validIsolatedJDKHome(),

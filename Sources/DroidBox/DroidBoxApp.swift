@@ -34,5 +34,16 @@ struct DroidBoxApp: App {
             MenuBarView(store: store)
         }
         .menuBarExtraStyle(.window)
+
+        WindowGroup("ADB 调试", id: "adb-debug", for: String.self) { $identifier in
+            if let identifier, let target = store.adbTarget(for: identifier) {
+                ADBDebugSheet(store: store, target: target, isStandaloneWindow: true)
+            } else {
+                Text("未找到指定设备或设备已离线")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 420, height: 220)
+            }
+        }
+        .defaultSize(width: 720, height: 540)
     }
 }

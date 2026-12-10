@@ -65,6 +65,50 @@ struct AVDDevice: Identifiable, Equatable {
     let isTablet: Bool
     var state: AVDRunState = .stopped
     var diskSizeBytes: Int64 = 0
+
+    var adbTarget: ADBTarget? {
+        guard let serial = state.serial else { return nil }
+        return ADBTarget(serial: serial, displayName: name, isEmulator: true)
+    }
+}
+
+struct ADBTarget: Identifiable, Equatable, Hashable {
+    var id: String { serial }
+    let serial: String
+    let displayName: String
+    let isEmulator: Bool
+}
+
+struct PhysicalDevice: Identifiable, Equatable {
+    var id: String { serial }
+    let serial: String
+    let model: String
+    let product: String
+    let isWireless: Bool
+
+    var displayName: String {
+        model.isEmpty ? serial : model.replacingOccurrences(of: "_", with: " ")
+    }
+
+    var adbTarget: ADBTarget {
+        ADBTarget(serial: serial, displayName: displayName, isEmulator: false)
+    }
+}
+
+struct RemoteFileItem: Identifiable, Equatable {
+    var id: String { fullPath }
+    let name: String
+    let fullPath: String
+    let isDirectory: Bool
+    let sizeText: String
+    let modifiedText: String
+}
+
+struct AppUpdateInfo: Equatable {
+    let latestVersion: String
+    let releaseNotes: String
+    let htmlURL: URL
+    let dmgDownloadURL: URL?
 }
 
 enum ImageFormFactor: String, CaseIterable, Identifiable {

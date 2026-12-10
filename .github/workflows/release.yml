@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build Universal DMG
+        run: ./scripts/build_app.sh --dmg
+
+      - name: Compute DMG SHA256
+        run: shasum -a 256 build/DroidBox.dmg | tee build/DroidBox.dmg.sha256
+
+      - name: Upload GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            build/DroidBox.dmg \
+            build/DroidBox.dmg.sha256 \
+            --title "DroidBox ${{ github.ref_name }}" \
+            --generate-notes

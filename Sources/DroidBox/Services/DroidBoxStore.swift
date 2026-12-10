@@ -15,6 +15,7 @@ final class DroidBoxStore {
     var envStatus: EnvironmentStatus = EnvironmentStatus()
     var storageBreakdown: StorageBreakdown = StorageBreakdown()
     var avds: [AVDDevice] = []
+    var physicalDevices: [PhysicalDevice] = []
     var systemImages: [SystemImagePackage] = []
     var availableProfiles: [DeviceProfile] = [
         DeviceProfile(id: "medium_phone", name: "Medium Phone", subtitle: "标准手机", isTablet: false),
@@ -42,29 +43,39 @@ final class DroidBoxStore {
     var creationStatusText: String = ""
     var toastMessage: String?
     var isUpdatingSDKTools: Bool = false
+    var isCheckingAppUpdate: Bool = false
+    var availableAppUpdate: AppUpdateInfo? = nil
+    var appUpdateStatusMessage: String? = nil
     var recordingAVDNames: Set<String> = []
+    var recordingSerials: Set<String> = []
     var avdLaunchErrors: [String: String] = [:]
 
     private let envManager = EnvironmentManager()
-    private let runner = CLIRunner()
+    private let runner: any CLIRunning
     private var launchedProcesses: [String: Process] = [:]
     private var imageInstallTasks: [String: Task<Void, Never>] = [:]
     private var screenRecordProcesses: [String: (process: Process, remotePath: String, serial: String, localURL: URL)] = [:]
     private var pollTask: Task<Void, Never>?
 
     var hostArch: String { envManager.hostArch }
+    var currentAppVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    }
     var currentSDKPath: String { envManager.sdkURL(for: storageMode).path }
     var currentAVDPath: String { envManager.avdURL(for: storageMode).path }
     var standardSDKPath: String { envManager.standardSDKURL.path }
 
-    init() {
+    init(runner: any CLIRunning = CLIRunner(), startPolling: Bool = true) {
+        self.runner = runner
         loadSavedPreferences()
         seedSystemImagesCatalog()
         refreshAll()
         if !envStatus.isReady {
             showOnboardingSheet = true
         }
-        startStatusPolling()
+        if startPolling {
+            startStatusPolling()
+        }
     }
 
     isolated deinit {
@@ -498,18 +509,24 @@ final class DroidBoxStore {
     }
 
     private func fetchRunningEmulatorMap() async -> [String: String] {
-        guard let adbPath = envManager.adbPath(for: storageMode) else { return [:] }
-        let env = envManager.buildEnvironment(for: storageMode)
-        guard let res = try? await runner.run(executablePath: adbPath, arguments: ["devices"], environment: env),
-              res.exitCode == 0 else {
+        guard let adbPath = envManager.adbPath(for: storageMode) else {
+            physicalDevices = []
             return [:]
         }
+        let env = envManager.buildEnvironment(for: storageMode)
+        guard let res = try? await runner.run(executablePath: adbPath, arguments: ["devices", "-l"], environment: env),
+              res.exitCode == 0 else {
+            physicalDevices = []
+            return [:]
+        }
+
+        physicalDevices = Self.parsePhysicalDevices(from: res.stdout)
 
         var serials: [String] = []
         for line in res.stdout.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("emulator-") && trimmed.contains("\tdevice") {
-                if let serial = trimmed.split(separator: "\t").first {
+            if trimmed.hasPrefix("emulator-") && (trimmed.contains("\tdevice") || trimmed.contains(" device ")) {
+                if let serial = trimmed.split(whereSeparator: { $0.isWhitespace }).first {
                     serials.append(String(serial))
                 }
             }
@@ -1523,8 +1540,517 @@ final class DroidBoxStore {
         _ = await runADB(serial: serial, arguments: ["logcat", "-c"], logCommand: false)
     }
 
+    // MARK: - Phase 2: Environment Repair, Batch Ops & Device Simulation
+
+    func restartADBServer() async {
+        guard let adbPath = envManager.adbPath(for: storageMode) else {
+            showToast("未找到 adb 可执行文件")
+            return
+        }
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ adb kill-server && adb start-server")
+        _ = try? await runner.run(executablePath: adbPath, arguments: ["kill-server"], environment: env)
+        let res = try? await runner.run(executablePath: adbPath, arguments: ["start-server"], environment: env)
+        await refreshAVDs()
+        if res?.exitCode == 0 {
+            showToast("ADB 服务已重启")
+        } else {
+            showToast("ADB 重启失败，请查看终端日志")
+        }
+    }
+
+    func checkHVFSupport() async -> Bool {
+        let res = try? await runner.run(
+            executablePath: "/usr/sbin/sysctl",
+            arguments: ["-n", "kern.hv_support"],
+            environment: [:]
+        )
+        return res?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+    }
+
+    func batchInstallAPKToRunningDevices(url: URL) async {
+        let running = avds.filter { $0.state.isRunning }
+        guard !running.isEmpty else {
+            showToast("当前没有正在运行的模拟器")
+            return
+        }
+        showToast("正在向 \(running.count) 台设备安装 \(url.lastPathComponent)...")
+        await withTaskGroup(of: Void.self) { group in
+            for avd in running {
+                group.addTask { @MainActor in
+                    await self.installAPK(url: url, on: avd)
+                }
+            }
+        }
+        showToast("已完成向 \(running.count) 台设备批量安装 APK")
+    }
+
+    func stopAllRunningAVDs() async {
+        let running = avds.filter { $0.state.isRunning }
+        guard !running.isEmpty else { return }
+        for avd in running {
+            await stopAVD(avd)
+        }
+        showToast("已停止全部 \(running.count) 台运行中设备")
+    }
+
+    func setDarkMode(_ enabled: Bool, on avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        let mode = enabled ? "yes" : "no"
+        if let res = await runADB(serial: serial, arguments: ["shell", "cmd", "uimode", "night", mode]),
+           res.exitCode == 0 {
+            showToast(enabled ? "已开启深色模式" : "已关闭深色模式")
+        } else {
+            showToast("切换深色模式失败")
+        }
+    }
+
+    func setFontScale(_ scale: Double, on avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        let value = String(format: "%.2f", scale)
+        if let res = await runADB(serial: serial, arguments: ["shell", "settings", "put", "system", "font_scale", value]),
+           res.exitCode == 0 {
+            showToast("已设置字体缩放为 \(value)x")
+        } else {
+            showToast("设置字体缩放失败")
+        }
+    }
+
+    func setMockLocation(latitude: Double, longitude: Double, on avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        // `adb emu geo fix` expects <longitude> <latitude>
+        let lonStr = String(format: "%.6f", longitude)
+        let latStr = String(format: "%.6f", latitude)
+        if let res = await runADB(serial: serial, arguments: ["emu", "geo", "fix", lonStr, latStr]),
+           res.exitCode == 0 {
+            showToast("已模拟定位 (\(latStr), \(lonStr))")
+        } else {
+            showToast("设置模拟定位失败")
+        }
+    }
+
+    func setNetworkSpeed(_ profile: String, on avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        if let res = await runADB(serial: serial, arguments: ["emu", "network", "speed", profile]),
+           res.exitCode == 0 {
+            showToast("已切换网络速率: \(profile)")
+        } else {
+            showToast("切换网络速率失败")
+        }
+    }
+
+    func setNetworkRadios(wifiEnabled: Bool, mobileDataEnabled: Bool, on avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        _ = await runADB(serial: serial, arguments: ["shell", "svc", "wifi", wifiEnabled ? "enable" : "disable"])
+        _ = await runADB(serial: serial, arguments: ["shell", "svc", "data", mobileDataEnabled ? "enable" : "disable"])
+        showToast("已更新 Wi-Fi / 移动数据状态")
+    }
+
+    func setBatteryState(level: Int, isCharging: Bool, on avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        let clamped = min(max(level, 0), 100)
+        _ = await runADB(serial: serial, arguments: ["shell", "dumpsys", "battery", "set", "level", "\(clamped)"])
+        _ = await runADB(serial: serial, arguments: ["shell", "dumpsys", "battery", "set", "ac", isCharging ? "1" : "0"])
+        showToast("已模拟电量 \(clamped)%（\(isCharging ? "充电中" : "未充电")）")
+    }
+
+    func resetBatteryState(on avd: AVDDevice) async {
+        guard let serial = avd.state.serial else { return }
+        _ = await runADB(serial: serial, arguments: ["shell", "dumpsys", "battery", "reset"])
+        showToast("已恢复真实电量状态")
+    }
+
+    // MARK: - Physical Devices, Wireless ADB, File Browser & Dev Options
+
+    nonisolated static func parsePhysicalDevices(from adbDevicesLongOutput: String) -> [PhysicalDevice] {
+        var result: [PhysicalDevice] = []
+        for rawLine in adbDevicesLongOutput.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("List of devices") || line.hasPrefix("*") {
+                continue
+            }
+            let tokens = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard tokens.count >= 2 else { continue }
+            let serial = tokens[0]
+            let status = tokens[1]
+            guard status == "device", !serial.hasPrefix("emulator-") else { continue }
+
+            var model = ""
+            var product = ""
+            for token in tokens.dropFirst(2) {
+                if token.hasPrefix("model:") {
+                    model = String(token.dropFirst("model:".count))
+                } else if token.hasPrefix("product:") {
+                    product = String(token.dropFirst("product:".count))
+                }
+            }
+            let isWireless = serial.contains(":") || serial.contains("_adb-tls-connect._tcp")
+            result.append(PhysicalDevice(serial: serial, model: model, product: product, isWireless: isWireless))
+        }
+        return result
+    }
+
+    func adbTarget(for identifier: String) -> ADBTarget? {
+        if let avd = avds.first(where: { $0.name == identifier || $0.state.serial == identifier }),
+           let target = avd.adbTarget {
+            return target
+        }
+        if let physical = physicalDevices.first(where: { $0.serial == identifier }) {
+            return physical.adbTarget
+        }
+        return nil
+    }
+
+    func pairWirelessDevice(hostPort: String, pairingCode: String) async -> Bool {
+        let endpoint = hostPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !endpoint.isEmpty, !code.isEmpty, let adbPath = envManager.adbPath(for: storageMode) else { return false }
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ adb pair \(endpoint) \(code)")
+        guard let res = try? await runner.run(executablePath: adbPath, arguments: ["pair", endpoint, code], environment: env),
+              res.exitCode == 0 else {
+            showToast("无线配对失败，请确认 IP:端口 与配对码")
+            return false
+        }
+        showToast("无线配对成功")
+        return true
+    }
+
+    func connectWirelessDevice(hostPort: String) async -> Bool {
+        let endpoint = hostPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !endpoint.isEmpty, let adbPath = envManager.adbPath(for: storageMode) else { return false }
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ adb connect \(endpoint)")
+        guard let res = try? await runner.run(executablePath: adbPath, arguments: ["connect", endpoint], environment: env),
+              res.exitCode == 0,
+              !res.combinedOutput.lowercased().contains("failed") else {
+            showToast("无线连接失败: \(endpoint)")
+            return false
+        }
+        await refreshAVDs()
+        showToast("已连接无线设备 \(endpoint)")
+        return true
+    }
+
+    func disconnectWirelessDevice(serial: String) async {
+        guard let adbPath = envManager.adbPath(for: storageMode) else { return }
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ adb disconnect \(serial)")
+        _ = try? await runner.run(executablePath: adbPath, arguments: ["disconnect", serial], environment: env)
+        await refreshAVDs()
+        showToast("已断开 \(serial)")
+    }
+
+    func installAPK(url: URL, on target: ADBTarget) async {
+        guard let adbPath = envManager.adbPath(for: storageMode) else { return }
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ adb -s \(target.serial) install -r \(url.path)")
+        do {
+            let res = try await runner.run(
+                executablePath: adbPath,
+                arguments: ["-s", target.serial, "install", "-r", url.path],
+                environment: env
+            ) { [weak self] line in
+                Task { @MainActor in self?.appendLog(line) }
+            }
+            if res.exitCode == 0 {
+                showToast("APK 安装成功: \(url.lastPathComponent)")
+            } else {
+                showToast("APK 安装失败: \(res.combinedOutput)")
+            }
+        } catch {
+            showToast("APK 安装出错: \(error.localizedDescription)")
+        }
+    }
+
+    func takeScreenshot(of target: ADBTarget) async {
+        guard let adbPath = envManager.adbPath(for: storageMode) else { return }
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let safeName = target.displayName.replacingOccurrences(of: " ", with: "_")
+        let outFile = desktop.appendingPathComponent("DroidBox_\(safeName)_\(formatter.string(from: Date())).png")
+
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ adb -s \(target.serial) exec-out screencap -p > \(outFile.path)")
+        let shellCmd = "\"\(adbPath)\" -s \(target.serial) exec-out screencap -p > \"\(outFile.path)\""
+        if let res = try? await runner.run(executablePath: "/bin/zsh", arguments: ["-c", shellCmd], environment: env),
+           res.exitCode == 0 {
+            showToast("截图已保存到桌面: \(outFile.lastPathComponent)")
+        } else {
+            showToast("截屏失败")
+        }
+    }
+
+    func toggleScreenRecord(for target: ADBTarget) async {
+        if let entry = screenRecordProcesses.removeValue(forKey: target.serial) {
+            recordingSerials.remove(target.serial)
+            recordingAVDNames.remove(target.displayName)
+            if entry.process.isRunning {
+                kill(entry.process.processIdentifier, SIGINT)
+                try? await Task.sleep(for: .milliseconds(900))
+            }
+            let pullRes = await runADB(serial: entry.serial, arguments: ["pull", entry.remotePath, entry.localURL.path])
+            _ = await runADB(serial: entry.serial, arguments: ["shell", "rm", "-f", entry.remotePath], logCommand: false)
+            if pullRes?.exitCode == 0 {
+                showToast("录屏已保存到桌面: \(entry.localURL.lastPathComponent)")
+            } else {
+                showToast("导出录屏失败")
+            }
+            return
+        }
+
+        guard let adbPath = envManager.adbPath(for: storageMode) else { return }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let stamp = formatter.string(from: Date())
+        let remotePath = "/sdcard/Download/droidbox_rec_\(stamp).mp4"
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let safeName = target.displayName.replacingOccurrences(of: " ", with: "_")
+        let localURL = desktop.appendingPathComponent("DroidBox_\(safeName)_\(stamp).mp4")
+
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ adb -s \(target.serial) shell screenrecord \(remotePath)")
+        do {
+            let proc = try runner.launchDetached(
+                executablePath: adbPath,
+                arguments: ["-s", target.serial, "shell", "screenrecord", remotePath],
+                environment: env
+            ) { [weak self] line in
+                Task { @MainActor in self?.appendLog(line) }
+            }
+            screenRecordProcesses[target.serial] = (proc, remotePath, target.serial, localURL)
+            recordingSerials.insert(target.serial)
+            recordingAVDNames.insert(target.displayName)
+            showToast("开始录屏，再次点击停止并保存")
+        } catch {
+            showToast("启动录屏失败: \(error.localizedDescription)")
+        }
+    }
+
+    func pushFile(url: URL, to target: ADBTarget, directory: String = "/sdcard/Download") async -> Bool {
+        let cleanDir = directory.hasSuffix("/") ? String(directory.dropLast()) : directory
+        let remotePath = "\(cleanDir)/\(url.lastPathComponent)"
+        guard let res = await runADB(serial: target.serial, arguments: ["push", url.path, remotePath]),
+              res.exitCode == 0 else {
+            showToast("文件传输失败: \(url.lastPathComponent)")
+            return false
+        }
+        showToast("已传至 \(remotePath)")
+        return true
+    }
+
+    func listRemoteFiles(at path: String, on target: ADBTarget) async -> [RemoteFileItem] {
+        let normalized = path.isEmpty ? "/sdcard" : path
+        guard let res = await runADB(serial: target.serial, arguments: ["shell", "ls", "-la", normalized], logCommand: false),
+              res.exitCode == 0 else {
+            return []
+        }
+        return Self.parseRemoteFiles(from: res.stdout, basePath: normalized)
+    }
+
+    nonisolated static func parseRemoteFiles(from lsOutput: String, basePath: String) -> [RemoteFileItem] {
+        let base = basePath.hasSuffix("/") ? String(basePath.dropLast()) : basePath
+        var items: [RemoteFileItem] = []
+
+        for rawLine in lsOutput.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("total ") { continue }
+            let cols = line.split(maxSplits: 7, omittingEmptySubsequences: true) { $0.isWhitespace }.map(String.init)
+            guard cols.count >= 7 else { continue }
+            let perms = cols[0]
+            guard perms.hasPrefix("d") || perms.hasPrefix("-") || perms.hasPrefix("l") else { continue }
+
+            let isDir = perms.hasPrefix("d")
+            let sizeText = isDir ? "文件夹" : cols[4]
+            let modifiedText = "\(cols[5]) \(cols[6])"
+            var name = cols.count >= 8 ? cols[7] : cols[6]
+            if perms.hasPrefix("l"), let arrowRange = name.range(of: " -> ") {
+                name = String(name[..<arrowRange.lowerBound])
+            }
+            if name == "." || name == ".." { continue }
+
+            let fullPath = base.isEmpty ? "/\(name)" : "\(base)/\(name)"
+            items.append(RemoteFileItem(
+                name: name,
+                fullPath: fullPath,
+                isDirectory: isDir,
+                sizeText: sizeText,
+                modifiedText: modifiedText
+            ))
+        }
+
+        return items.sorted {
+            if $0.isDirectory != $1.isDirectory { return $0.isDirectory && !$1.isDirectory }
+            return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    func pullRemoteFile(_ item: RemoteFileItem, on target: ADBTarget) async {
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let localURL = desktop.appendingPathComponent(item.name)
+        guard let res = await runADB(serial: target.serial, arguments: ["pull", item.fullPath, localURL.path]),
+              res.exitCode == 0 else {
+            showToast("下载失败: \(item.name)")
+            return
+        }
+        showToast("已下载到桌面: \(item.name)")
+    }
+
+    func deleteRemoteFile(_ item: RemoteFileItem, on target: ADBTarget) async -> Bool {
+        guard let res = await runADB(serial: target.serial, arguments: ["shell", "rm", "-rf", item.fullPath]),
+              res.exitCode == 0 else {
+            showToast("删除失败: \(item.name)")
+            return false
+        }
+        showToast("已删除 \(item.name)")
+        return true
+    }
+
+    func setLayoutBounds(_ enabled: Bool, on target: ADBTarget) async {
+        _ = await runADB(serial: target.serial, arguments: ["shell", "setprop", "debug.layout", enabled ? "true" : "false"])
+        _ = await runADB(serial: target.serial, arguments: ["shell", "service", "call", "activity", "1599295570"], logCommand: false)
+        showToast(enabled ? "已开启布局边界" : "已关闭布局边界")
+    }
+
+    func setPointerLocation(_ enabled: Bool, on target: ADBTarget) async {
+        _ = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "system", "pointer_location", enabled ? "1" : "0"])
+        showToast(enabled ? "已开启指针位置" : "已关闭指针位置")
+    }
+
+    func setGPUOverdraw(_ enabled: Bool, on target: ADBTarget) async {
+        _ = await runADB(serial: target.serial, arguments: ["shell", "setprop", "debug.hwui.overdraw", enabled ? "show" : "false"])
+        _ = await runADB(serial: target.serial, arguments: ["shell", "service", "call", "activity", "1599295570"], logCommand: false)
+        showToast(enabled ? "已开启 GPU 过度绘制" : "已关闭 GPU 过度绘制")
+    }
+
+    func setDynamicHTTPProxy(_ hostPort: String, on target: ADBTarget) async {
+        let proxy = hostPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !proxy.isEmpty else { return }
+        if let res = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "global", "http_proxy", proxy]),
+           res.exitCode == 0 {
+            showToast("已设置全局代理: \(proxy)")
+        } else {
+            showToast("设置全局代理失败")
+        }
+    }
+
+    func clearDynamicHTTPProxy(on target: ADBTarget) async {
+        if let res = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "global", "http_proxy", ":0"]),
+           res.exitCode == 0 {
+            showToast("已清除全局代理")
+        } else {
+            showToast("清除全局代理失败")
+        }
+    }
+
+    func startLogcat(
+        for serial: String,
+        level: LogcatLevel,
+        onLine: @escaping @MainActor (String) -> Void
+    ) -> Process? {
+        guard let adbPath = envManager.adbPath(for: storageMode) else { return nil }
+        let env = envManager.buildEnvironment(for: storageMode)
+        return try? runner.launchDetached(
+            executablePath: adbPath,
+            arguments: ["-s", serial, "logcat", "-v", "time", "*:\(level.rawValue)"],
+            environment: env
+        ) { line in
+            Task { @MainActor in
+                onLine(line)
+            }
+        }
+    }
+
     func revealSDKInFinder() {
         NSWorkspace.shared.activateFileViewerSelecting([envManager.sdkURL(for: storageMode)])
+    }
+
+    // MARK: - App Update Check
+
+    func checkForAppUpdates() async {
+        guard !isCheckingAppUpdate else { return }
+        isCheckingAppUpdate = true
+        appUpdateStatusMessage = nil
+        defer { isCheckingAppUpdate = false }
+
+        guard let url = URL(string: "https://api.github.com/repos/aressunshine/DroidBox/releases/latest") else { return }
+        var request = URLRequest(url: url)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 12
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, http.statusCode == 404 {
+                availableAppUpdate = nil
+                appUpdateStatusMessage = "暂无已发布的 GitHub Release 版本"
+                showToast("暂无已发布的 Release 版本")
+                return
+            }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let tagName = json["tag_name"] as? String,
+                  let htmlStr = json["html_url"] as? String,
+                  let htmlURL = URL(string: htmlStr) else {
+                appUpdateStatusMessage = "解析更新信息失败"
+                showToast("解析更新信息失败")
+                return
+            }
+
+            let latest = tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            let notes = (json["body"] as? String) ?? ""
+            var dmgURL: URL? = nil
+            if let assets = json["assets"] as? [[String: Any]] {
+                for asset in assets {
+                    if let name = asset["name"] as? String,
+                       name.lowercased().hasSuffix(".dmg"),
+                       let dlStr = asset["browser_download_url"] as? String,
+                       let url = URL(string: dlStr) {
+                        dmgURL = url
+                        break
+                    }
+                }
+            }
+
+            if Self.isNewerVersion(latest, than: currentAppVersion) {
+                availableAppUpdate = AppUpdateInfo(
+                    latestVersion: latest,
+                    releaseNotes: notes,
+                    htmlURL: htmlURL,
+                    dmgDownloadURL: dmgURL
+                )
+                appUpdateStatusMessage = "发现新版本 v\(latest)"
+                showToast("发现新版本 v\(latest)")
+            } else {
+                availableAppUpdate = nil
+                appUpdateStatusMessage = "当前已是最新版本 (v\(currentAppVersion))"
+                showToast("当前已是最新版本")
+            }
+        } catch {
+            appUpdateStatusMessage = "检查更新失败: \(error.localizedDescription)"
+            showToast("检查更新失败")
+        }
+    }
+
+    func openAppUpdateDownload() {
+        guard let update = availableAppUpdate else { return }
+        NSWorkspace.shared.open(update.dmgDownloadURL ?? update.htmlURL)
+    }
+
+    nonisolated static func isNewerVersion(_ candidate: String, than current: String) -> Bool {
+        let parse: (String) -> [Int] = { ver in
+            ver.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+                .split(separator: ".")
+                .map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        }
+        let a = parse(candidate)
+        let b = parse(current)
+        let count = max(a.count, b.count)
+        for i in 0..<count {
+            let av = i < a.count ? a[i] : 0
+            let bv = i < b.count ? b[i] : 0
+            if av != bv { return av > bv }
+        }
+        return false
     }
 
     func terminateManagedProcessesIfNeeded() {

@@ -56,7 +56,56 @@ private final class ProcessBox: @unchecked Sendable {
     }
 }
 
-final class CLIRunner: @unchecked Sendable {
+protocol CLIRunning: Sendable {
+    func run(
+        executablePath: String,
+        arguments: [String],
+        environment: [String: String],
+        autoAcceptLicenses: Bool,
+        onOutputLine: (@Sendable (String) -> Void)?
+    ) async throws -> CLIResult
+
+    func launchDetached(
+        executablePath: String,
+        arguments: [String],
+        environment: [String: String],
+        onOutputLine: (@Sendable (String) -> Void)?
+    ) throws -> Process
+}
+
+extension CLIRunning {
+    func run(
+        executablePath: String,
+        arguments: [String],
+        environment: [String: String],
+        autoAcceptLicenses: Bool = false,
+        onOutputLine: (@Sendable (String) -> Void)? = nil
+    ) async throws -> CLIResult {
+        try await run(
+            executablePath: executablePath,
+            arguments: arguments,
+            environment: environment,
+            autoAcceptLicenses: autoAcceptLicenses,
+            onOutputLine: onOutputLine
+        )
+    }
+
+    func launchDetached(
+        executablePath: String,
+        arguments: [String],
+        environment: [String: String],
+        onOutputLine: (@Sendable (String) -> Void)? = nil
+    ) throws -> Process {
+        try launchDetached(
+            executablePath: executablePath,
+            arguments: arguments,
+            environment: environment,
+            onOutputLine: onOutputLine
+        )
+    }
+}
+
+final class CLIRunner: CLIRunning, @unchecked Sendable {
     func run(
         executablePath: String,
         arguments: [String],

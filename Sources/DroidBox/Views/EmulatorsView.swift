@@ -8,9 +8,13 @@ struct EmulatorsView: View {
     @State private var targetedAVDName: String?
     @State private var editingAVD: AVDDevice?
     @State private var snapshotsAVD: AVDDevice?
-    @State private var debuggingAVD: AVDDevice?
+    @State private var debuggingTarget: ADBTarget?
     @State private var cloningAVD: AVDDevice?
     @State private var cloneNameInput: String = ""
+    @State private var showWirelessSheet = false
+    @State private var wirelessConnectEndpoint = ""
+    @State private var wirelessPairEndpoint = ""
+    @State private var wirelessPairCode = ""
 
     private var filteredAVDs: [AVDDevice] {
         let base = filterRunningOnly ? store.avds.filter { $0.state.isRunning } : store.avds
@@ -37,22 +41,62 @@ struct EmulatorsView: View {
 
                     TextField("搜索设备名称、API 或架构...", text: $searchText)
                         .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 240)
+                        .frame(maxWidth: 220)
 
                     Spacer()
 
-                    Text("提示：可将 .apk 拖入设备卡片安装，或拖入其他文件传至 /sdcard/Download")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Button {
+                        showWirelessSheet = true
+                    } label: {
+                        Label("无线连接", systemImage: "wifi")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!store.envStatus.hasPlatformTools)
+                    .help("通过 Wi-Fi 配对并连接 Android 真机")
+
+                    let runningCount = store.avds.filter { $0.state.isRunning }.count
+                    if runningCount > 0 {
+                        Menu("批量操作 (\(runningCount))") {
+                            Button("向全部运行中设备安装 APK...") {
+                                pickAPKForBatchInstall()
+                            }
+                            Divider()
+                            Button("停止全部运行中设备", role: .destructive) {
+                                Task { await store.stopAllRunningAVDs() }
+                            }
+                        }
+                        .menuStyle(.borderedButton)
+                        .fixedSize()
+                    }
+                }
+
+                if !store.physicalDevices.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("已连接真机 (\(store.physicalDevices.count))")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        LazyVStack(spacing: 10) {
+                            ForEach(store.physicalDevices) { device in
+                                physicalDeviceCard(device)
+                            }
+                        }
+                    }
                 }
 
                 if filteredAVDs.isEmpty {
                     emptyState
                 } else {
-                    LazyVStack(spacing: 12) {
-                        ForEach(filteredAVDs) { avd in
-                            avdCard(avd)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !store.physicalDevices.isEmpty {
+                            Text("虚拟模拟器 (\(filteredAVDs.count))")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        LazyVStack(spacing: 12) {
+                            ForEach(filteredAVDs) { avd in
+                                avdCard(avd)
+                            }
                         }
                     }
                 }
@@ -66,8 +110,11 @@ struct EmulatorsView: View {
         .sheet(item: $snapshotsAVD) { avd in
             AVDSnapshotsSheet(store: store, avd: avd)
         }
-        .sheet(item: $debuggingAVD) { avd in
-            ADBDebugSheet(store: store, avd: avd)
+        .sheet(item: $debuggingTarget) { target in
+            ADBDebugSheet(store: store, target: target)
+        }
+        .sheet(isPresented: $showWirelessSheet) {
+            wirelessConnectSheet
         }
         .alert("克隆模拟器", isPresented: Binding(
             get: { cloningAVD != nil },
@@ -184,12 +231,12 @@ struct EmulatorsView: View {
                     .help("截屏并保存到桌面")
 
                     Button {
-                        debuggingAVD = avd
+                        debuggingTarget = avd.adbTarget
                     } label: {
                         Image(systemName: "wrench.and.screwdriver")
                     }
                     .buttonStyle(.bordered)
-                    .help("ADB 调试工具 (Deep Link / 应用管理 / Logcat)")
+                    .help("ADB 调试工具 (Deep Link / 文件 / 应用 / Logcat)")
 
                     Button("停止") {
                         Task { await store.stopAVD(avd) }
@@ -216,7 +263,7 @@ struct EmulatorsView: View {
                             snapshotsAVD = avd
                         }
                         Button("ADB 调试工具...") {
-                            debuggingAVD = avd
+                            debuggingTarget = avd.adbTarget
                         }
                         Divider()
                     }
@@ -354,6 +401,179 @@ struct EmulatorsView: View {
         if panel.runModal() == .OK, let url = panel.url {
             Task { await store.installAPK(url: url, on: avd) }
         }
+    }
+
+    private func pickAPKForBatchInstall() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            Task { await store.batchInstallAPKToRunningDevices(url: url) }
+        }
+    }
+
+    private func physicalDeviceCard(_ device: PhysicalDevice) -> some View {
+        let target = device.adbTarget
+        let isDropTarget = targetedAVDName == device.serial
+
+        return HStack(spacing: 16) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(LinearGradient(colors: [.blue.opacity(0.25), .cyan.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(Color.blue.opacity(0.6), lineWidth: 2)
+                Image(systemName: device.isWireless ? "wifi" : "cable.connector")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+            }
+            .frame(width: 30, height: 48)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(device.displayName)
+                        .font(.headline)
+                        .lineLimit(1)
+
+                    Text(device.isWireless ? "无线真机" : "USB 真机")
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.blue)
+                }
+
+                Text(device.serial)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            HStack(spacing: 8) {
+                Button("安装 APK") {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = false
+                    if panel.runModal() == .OK, let url = panel.url {
+                        Task { await store.installAPK(url: url, on: target) }
+                    }
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    Task { await store.toggleScreenRecord(for: target) }
+                } label: {
+                    let isRecording = store.recordingSerials.contains(target.serial)
+                    Image(systemName: isRecording ? "stop.circle.fill" : "record.circle")
+                }
+                .buttonStyle(.bordered)
+                .tint(store.recordingSerials.contains(target.serial) ? .red : nil)
+                .help("录屏并保存到桌面")
+
+                Button {
+                    Task { await store.takeScreenshot(of: target) }
+                } label: {
+                    Image(systemName: "camera")
+                }
+                .buttonStyle(.bordered)
+                .help("截屏并保存到桌面")
+
+                Button {
+                    debuggingTarget = target
+                } label: {
+                    Image(systemName: "wrench.and.screwdriver")
+                }
+                .buttonStyle(.bordered)
+                .help("ADB 调试工具")
+
+                if device.isWireless {
+                    Button("断开") {
+                        Task { await store.disconnectWirelessDevice(serial: device.serial) }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(isDropTarget ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: isDropTarget ? 2 : 1)
+        )
+        .onDrop(of: [.fileURL], isTargeted: Binding(
+            get: { targetedAVDName == device.serial },
+            set: { targetedAVDName = $0 ? device.serial : nil }
+        )) { providers in
+            guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
+                return false
+            }
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                guard let data = item as? Data,
+                      let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
+                Task { @MainActor in
+                    if url.pathExtension.lowercased() == "apk" {
+                        await store.installAPK(url: url, on: target)
+                    } else {
+                        _ = await store.pushFile(url: url, to: target)
+                    }
+                }
+            }
+            return true
+        }
+    }
+
+    private var wirelessConnectSheet: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("无线调试连接 (Android 11+)")
+                    .font(.headline)
+                Spacer()
+                Button("关闭") { showWirelessSheet = false }
+                    .buttonStyle(.borderless)
+            }
+
+            GroupBox("第一步：首次配对（可选，已配对可跳过）") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        TextField("配对 IP:端口（如 192.168.1.20:37123）", text: $wirelessPairEndpoint)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("6位配对码", text: $wirelessPairCode)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 110)
+                        Button("配对") {
+                            Task {
+                                _ = await store.pairWirelessDevice(hostPort: wirelessPairEndpoint, pairingCode: wirelessPairCode)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(wirelessPairEndpoint.isEmpty || wirelessPairCode.isEmpty)
+                    }
+                }
+                .padding(8)
+            }
+
+            GroupBox("第二步：连接设备") {
+                HStack(spacing: 8) {
+                    TextField("连接 IP:端口（如 192.168.1.20:5555）", text: $wirelessConnectEndpoint)
+                        .textFieldStyle(.roundedBorder)
+                    Button("连接") {
+                        Task {
+                            if await store.connectWirelessDevice(hostPort: wirelessConnectEndpoint) {
+                                showWirelessSheet = false
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(wirelessConnectEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(8)
+            }
+        }
+        .padding(22)
+        .frame(width: 500)
     }
 
     private func handleDrop(providers: [NSItemProvider], on avd: AVDDevice) -> Bool {

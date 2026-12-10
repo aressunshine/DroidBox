@@ -3,11 +3,15 @@ import UniformTypeIdentifiers
 
 struct ADBDebugSheet: View {
     @Bindable var store: DroidBoxStore
-    let avd: AVDDevice
+    let target: ADBTarget
+    var isStandaloneWindow: Bool = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openWindow) private var openWindow
 
     enum DebugTab: String, CaseIterable, Identifiable {
         case tools = "快捷工具"
+        case simulation = "状态与调试"
+        case files = "文件浏览"
         case apps = "应用管理"
         case logcat = "Logcat"
         var id: String { rawValue }
@@ -17,6 +21,22 @@ struct ADBDebugSheet: View {
 
     // Tools state
     @State private var deepLinkURI: String = "https://"
+
+    // Simulation & Dev options state
+    @State private var fontScale: Double = 1.0
+    @State private var mockLat: String = "39.9042"
+    @State private var mockLon: String = "116.4074"
+    @State private var networkSpeed: String = "full"
+    @State private var wifiEnabled: Bool = true
+    @State private var mobileDataEnabled: Bool = true
+    @State private var batteryLevel: Double = 85
+    @State private var isCharging: Bool = true
+    @State private var dynamicProxy: String = "127.0.0.1:8888"
+
+    // File browser state
+    @State private var currentRemotePath: String = "/sdcard"
+    @State private var remoteFiles: [RemoteFileItem] = []
+    @State private var isLoadingFiles: Bool = false
 
     // Apps state
     @State private var apps: [InstalledApp] = []
@@ -46,13 +66,11 @@ struct ADBDebugSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("ADB 调试工具 · \(avd.name)")
+                    Text("ADB 调试工具 · \(target.displayName)")
                         .font(.headline)
-                    if let serial = avd.state.serial {
-                        Text(serial)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
+                    Text("\(target.serial) · \(target.isEmulator ? "模拟器" : "真机")")
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Picker("", selection: $selectedTab) {
@@ -61,10 +79,21 @@ struct ADBDebugSheet: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 260)
+                .frame(width: 400)
 
-                Button("关闭") { dismiss() }
-                    .buttonStyle(.borderless)
+                if !isStandaloneWindow {
+                    Button {
+                        openWindow(id: "adb-debug", value: target.serial)
+                        dismiss()
+                    } label: {
+                        Image(systemName: "macwindow.badge.plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .help("在独立窗口中打开")
+
+                    Button("关闭") { dismiss() }
+                        .buttonStyle(.borderless)
+                }
             }
 
             Divider()
@@ -72,6 +101,10 @@ struct ADBDebugSheet: View {
             switch selectedTab {
             case .tools:
                 toolsTab
+            case .simulation:
+                simulationTab
+            case .files:
+                filesTab
             case .apps:
                 appsTab
             case .logcat:
@@ -79,7 +112,7 @@ struct ADBDebugSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 640, height: 470)
+        .frame(minWidth: 700, minHeight: 500)
         .onDisappear {
             stopLogcat()
         }
@@ -92,7 +125,15 @@ struct ADBDebugSheet: View {
                     TextField("例如 myapp://profile/123 或 https://example.com", text: $deepLinkURI)
                         .textFieldStyle(.roundedBorder)
                     Button("发送拉起") {
-                        Task { await store.openDeepLink(deepLinkURI, on: avd) }
+                        Task {
+                            let trimmed = deepLinkURI.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            let res = await store.runADB(
+                                serial: target.serial,
+                                arguments: ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", trimmed]
+                            )
+                            store.showToast(res?.exitCode == 0 ? "已发送 Deep Link" : "拉起 Deep Link 失败")
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(deepLinkURI.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -103,27 +144,27 @@ struct ADBDebugSheet: View {
             GroupBox("文件与设备操作") {
                 HStack(spacing: 10) {
                     Button {
-                        pickFileAndPush()
+                        pickFileAndPush(to: "/sdcard/Download")
                     } label: {
                         Label("推送文件到 /sdcard/Download", systemImage: "doc.badge.plus")
                     }
                     .buttonStyle(.bordered)
 
                     Button {
-                        Task { await store.takeScreenshot(of: avd) }
+                        Task { await store.takeScreenshot(of: target) }
                     } label: {
                         Label("截屏到桌面", systemImage: "camera")
                     }
                     .buttonStyle(.bordered)
 
                     Button {
-                        Task { await store.toggleScreenRecord(for: avd) }
+                        Task { await store.toggleScreenRecord(for: target) }
                     } label: {
-                        let recording = store.recordingAVDNames.contains(avd.name)
+                        let recording = store.recordingSerials.contains(target.serial)
                         Label(recording ? "停止录屏" : "开始录屏", systemImage: recording ? "stop.circle.fill" : "record.circle")
                     }
                     .buttonStyle(.bordered)
-                    .tint(store.recordingAVDNames.contains(avd.name) ? .red : nil)
+                    .tint(store.recordingSerials.contains(target.serial) ? .red : nil)
                 }
                 .padding(8)
             }
@@ -144,11 +185,328 @@ struct ADBDebugSheet: View {
         }
     }
 
+    private var simulationTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                GroupBox("开发者选项与动态全局代理") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text("布局边界:")
+                                .font(.caption.weight(.medium))
+                            Button("开启") { Task { await store.setLayoutBounds(true, on: target) } }
+                                .buttonStyle(.bordered).controlSize(.small)
+                            Button("关闭") { Task { await store.setLayoutBounds(false, on: target) } }
+                                .buttonStyle(.bordered).controlSize(.small)
+
+                            Divider().frame(height: 16)
+
+                            Text("指针位置:")
+                                .font(.caption.weight(.medium))
+                            Button("开启") { Task { await store.setPointerLocation(true, on: target) } }
+                                .buttonStyle(.bordered).controlSize(.small)
+                            Button("关闭") { Task { await store.setPointerLocation(false, on: target) } }
+                                .buttonStyle(.bordered).controlSize(.small)
+
+                            Divider().frame(height: 16)
+
+                            Text("过度绘制:")
+                                .font(.caption.weight(.medium))
+                            Button("开启") { Task { await store.setGPUOverdraw(true, on: target) } }
+                                .buttonStyle(.bordered).controlSize(.small)
+                            Button("关闭") { Task { await store.setGPUOverdraw(false, on: target) } }
+                                .buttonStyle(.bordered).controlSize(.small)
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("动态 HTTP 代理:")
+                                .font(.caption.weight(.medium))
+                            TextField("127.0.0.1:8888", text: $dynamicProxy)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 180)
+                            Button("设置全局代理") {
+                                Task { await store.setDynamicHTTPProxy(dynamicProxy, on: target) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            Button("清除代理") {
+                                Task { await store.clearDynamicHTTPProxy(on: target) }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(8)
+                }
+
+                GroupBox("显示与无障碍") {
+                    HStack(spacing: 10) {
+                        Text("深色模式:")
+                            .font(.caption.weight(.medium))
+                        Button("开启深色") {
+                            Task {
+                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "cmd", "uimode", "night", "yes"])
+                                store.showToast(res?.exitCode == 0 ? "已开启深色模式" : "切换深色模式失败")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button("切换浅色") {
+                            Task {
+                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "cmd", "uimode", "night", "no"])
+                                store.showToast(res?.exitCode == 0 ? "已关闭深色模式" : "切换深色模式失败")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Spacer()
+
+                        Text("字体缩放:")
+                            .font(.caption.weight(.medium))
+                        Picker("", selection: $fontScale) {
+                            Text("0.85x").tag(0.85)
+                            Text("1.00x").tag(1.0)
+                            Text("1.15x").tag(1.15)
+                            Text("1.30x").tag(1.3)
+                        }
+                        .frame(width: 100)
+                        .onChange(of: fontScale) { _, val in
+                            Task {
+                                let value = String(format: "%.2f", val)
+                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "settings", "put", "system", "font_scale", value])
+                                store.showToast(res?.exitCode == 0 ? "已设置字体缩放为 \(value)x" : "设置字体缩放失败")
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+
+                if target.isEmulator {
+                    GroupBox("GPS 虚拟定位（模拟器）") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                TextField("纬度 (Lat)", text: $mockLat)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 120)
+                                TextField("经度 (Lon)", text: $mockLon)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 120)
+                                Button("设置定位") {
+                                    if let lat = Double(mockLat), let lon = Double(mockLon) {
+                                        Task {
+                                            let lonStr = String(format: "%.6f", lon)
+                                            let latStr = String(format: "%.6f", lat)
+                                            let res = await store.runADB(serial: target.serial, arguments: ["emu", "geo", "fix", lonStr, latStr])
+                                            store.showToast(res?.exitCode == 0 ? "已模拟定位 (\(latStr), \(lonStr))" : "设置模拟定位失败")
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+
+                            HStack(spacing: 8) {
+                                Text("快捷城市:")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                cityPresetButton("北京", lat: "39.9042", lon: "116.4074")
+                                cityPresetButton("上海", lat: "31.2304", lon: "121.4737")
+                                cityPresetButton("旧金山", lat: "37.7749", lon: "-122.4194")
+                                cityPresetButton("东京", lat: "35.6762", lon: "139.6503")
+                            }
+                        }
+                        .padding(8)
+                    }
+                }
+
+                GroupBox("网络与电池模拟") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            Toggle("Wi-Fi", isOn: $wifiEnabled)
+                            Toggle("移动数据", isOn: $mobileDataEnabled)
+                            Button("应用开关") {
+                                Task {
+                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "svc", "wifi", wifiEnabled ? "enable" : "disable"])
+                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "svc", "data", mobileDataEnabled ? "enable" : "disable"])
+                                    store.showToast("已更新 Wi-Fi / 移动数据状态")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Spacer()
+
+                            if target.isEmulator {
+                                Picker("网速", selection: $networkSpeed) {
+                                    Text("全速 (full)").tag("full")
+                                    Text("4G (lte)").tag("lte")
+                                    Text("3G (umts)").tag("umts")
+                                    Text("2G (edge)").tag("edge")
+                                }
+                                .frame(width: 140)
+                                .onChange(of: networkSpeed) { _, spd in
+                                    Task {
+                                        let res = await store.runADB(serial: target.serial, arguments: ["emu", "network", "speed", spd])
+                                        store.showToast(res?.exitCode == 0 ? "已切换网络速率: \(spd)" : "切换网络速率失败")
+                                    }
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 12) {
+                            Text("电量: \(Int(batteryLevel))%")
+                                .font(.caption.monospacedDigit())
+                                .frame(width: 72, alignment: .leading)
+                            Slider(value: $batteryLevel, in: 0...100, step: 1)
+                            Toggle("充电中", isOn: $isCharging)
+                            Button("应用电量") {
+                                Task {
+                                    let clamped = min(max(Int(batteryLevel), 0), 100)
+                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "dumpsys", "battery", "set", "level", "\(clamped)"])
+                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "dumpsys", "battery", "set", "ac", isCharging ? "1" : "0"])
+                                    store.showToast("已模拟电量 \(clamped)%")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Button("恢复真实") {
+                                Task {
+                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "dumpsys", "battery", "reset"])
+                                    store.showToast("已恢复真实电量状态")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(8)
+                }
+            }
+        }
+    }
+
+    private var filesTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    let parent = (currentRemotePath as NSString).deletingLastPathComponent
+                    currentRemotePath = parent.isEmpty ? "/" : parent
+                    Task { await reloadFiles() }
+                } label: {
+                    Image(systemName: "chevron.up")
+                }
+                .buttonStyle(.bordered)
+                .disabled(currentRemotePath == "/")
+
+                Text(currentRemotePath)
+                    .font(.system(.callout, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+
+                Spacer()
+
+                Button {
+                    pickFileAndPush(to: currentRemotePath)
+                } label: {
+                    Label("上传到此目录", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    Task { await reloadFiles() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .disabled(isLoadingFiles)
+            }
+
+            if isLoadingFiles {
+                ProgressView("正在读取设备目录...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if remoteFiles.isEmpty {
+                Text("当前目录为空或无访问权限")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(remoteFiles) { item in
+                    HStack(spacing: 10) {
+                        Image(systemName: item.isDirectory ? "folder.fill" : "doc")
+                            .foregroundStyle(item.isDirectory ? Color.accentColor : .secondary)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.name)
+                                .font(.system(.callout, design: .monospaced))
+                                .lineLimit(1)
+                            Text("\(item.sizeText) · \(item.modifiedText)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        if item.isDirectory {
+                            Button("打开") {
+                                currentRemotePath = item.fullPath
+                                Task { await reloadFiles() }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        } else {
+                            Button("下载到桌面") {
+                                Task { await store.pullRemoteFile(item, on: target) }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+
+                        Button(role: .destructive) {
+                            Task {
+                                if await store.deleteRemoteFile(item, on: target) {
+                                    await reloadFiles()
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .task {
+            if remoteFiles.isEmpty {
+                await reloadFiles()
+            }
+        }
+    }
+
+    private func cityPresetButton(_ title: String, lat: String, lon: String) -> some View {
+        Button(title) {
+            mockLat = lat
+            mockLon = lon
+            if let latD = Double(lat), let lonD = Double(lon) {
+                Task {
+                    let lonStr = String(format: "%.6f", lonD)
+                    let latStr = String(format: "%.6f", latD)
+                    let res = await store.runADB(serial: target.serial, arguments: ["emu", "geo", "fix", lonStr, latStr])
+                    store.showToast(res?.exitCode == 0 ? "已模拟定位 (\(latStr), \(lonStr))" : "设置模拟定位失败")
+                }
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
     private func keyButton(_ title: String, keyCode: String) -> some View {
         Button(title) {
-            guard let serial = avd.state.serial else { return }
             Task {
-                _ = await store.runADB(serial: serial, arguments: ["shell", "input", "keyevent", keyCode], logCommand: false)
+                _ = await store.runADB(serial: target.serial, arguments: ["shell", "input", "keyevent", keyCode], logCommand: false)
             }
         }
         .buttonStyle(.bordered)
@@ -185,21 +543,31 @@ struct ADBDebugSheet: View {
                             .lineLimit(1)
                         Spacer()
                         Button("强行停止") {
-                            Task { await store.forceStopApp(packageName: app.packageName, on: avd) }
+                            Task {
+                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "am", "force-stop", app.packageName])
+                                store.showToast(res?.exitCode == 0 ? "已强行停止 \(app.packageName)" : "停止应用失败")
+                            }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
 
                         Button("清除数据") {
-                            Task { await store.clearAppData(packageName: app.packageName, on: avd) }
+                            Task {
+                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "pm", "clear", app.packageName])
+                                store.showToast(res?.exitCode == 0 ? "已清除 \(app.packageName) 数据" : "清除数据失败")
+                            }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
 
                         Button("卸载", role: .destructive) {
                             Task {
-                                if await store.uninstallApp(packageName: app.packageName, on: avd) {
+                                let res = await store.runADB(serial: target.serial, arguments: ["uninstall", app.packageName])
+                                if res?.exitCode == 0 {
+                                    store.showToast("已卸载 \(app.packageName)")
                                     await reloadApps()
+                                } else {
+                                    store.showToast("卸载失败: \(app.packageName)")
                                 }
                             }
                         }
@@ -249,7 +617,9 @@ struct ADBDebugSheet: View {
 
                 Button("清空") {
                     logcatLines.removeAll()
-                    Task { await store.clearLogcat(for: avd) }
+                    Task {
+                        _ = await store.runADB(serial: target.serial, arguments: ["logcat", "-c"], logCommand: false)
+                    }
                 }
                 .buttonStyle(.bordered)
             }
@@ -278,16 +648,32 @@ struct ADBDebugSheet: View {
         }
     }
 
+    private func reloadFiles() async {
+        isLoadingFiles = true
+        remoteFiles = await store.listRemoteFiles(at: currentRemotePath, on: target)
+        isLoadingFiles = false
+    }
+
     private func reloadApps() async {
         isLoadingApps = true
-        apps = await store.listThirdPartyApps(for: avd)
+        if let res = await store.runADB(serial: target.serial, arguments: ["shell", "pm", "list", "packages", "-3"], logCommand: false),
+           res.exitCode == 0 {
+            apps = res.stdout
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { $0.hasPrefix("package:") }
+                .map { InstalledApp(packageName: String($0.dropFirst("package:".count))) }
+                .sorted { $0.packageName < $1.packageName }
+        } else {
+            apps = []
+        }
         isLoadingApps = false
     }
 
     private func startLogcat() {
         stopLogcat()
         isStreamingLogcat = true
-        logcatProcess = store.startLogcat(for: avd, level: logcatLevel) { line in
+        logcatProcess = store.startLogcat(for: target.serial, level: logcatLevel) { line in
             logcatLines.append(line)
             if logcatLines.count > 1000 {
                 logcatLines.removeFirst(logcatLines.count - 1000)
@@ -303,12 +689,16 @@ struct ADBDebugSheet: View {
         isStreamingLogcat = false
     }
 
-    private func pickFileAndPush() {
+    private func pickFileAndPush(to directory: String) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         if panel.runModal() == .OK, let url = panel.url {
-            Task { await store.pushFile(url: url, to: avd) }
+            Task {
+                if await store.pushFile(url: url, to: target, directory: directory), selectedTab == .files {
+                    await reloadFiles()
+                }
+            }
         }
     }
 }

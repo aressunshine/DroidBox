@@ -3,16 +3,70 @@ import AppKit
 
 struct SettingsView: View {
     @Bindable var store: DroidBoxStore
+    @State private var hvfSupported: Bool? = nil
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 storageSection
+                diagnosticsSection
                 behaviorSection
+                aboutAndUpdateSection
             }
             .padding(22)
         }
         .navigationTitle("设置")
+        .task {
+            hvfSupported = await store.checkHVFSupport()
+        }
+    }
+
+    private var diagnosticsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("环境自检与修复")
+                        .font(.headline)
+                    Text("排查虚拟化加速状态，或快速重启卡死的 ADB 服务")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("重启 ADB 服务") {
+                    Task { await store.restartADBServer() }
+                }
+                .buttonStyle(.bordered)
+                .disabled(!store.envStatus.hasPlatformTools)
+            }
+
+            Divider()
+
+            HStack(spacing: 16) {
+                Label(
+                    hvfSupported == true ? "macOS 虚拟化 (HVF) 可用" : (hvfSupported == false ? "HVF 不可用" : "检测中..."),
+                    systemImage: hvfSupported == true ? "checkmark.seal.fill" : "exclamationmark.triangle"
+                )
+                .font(.caption)
+                .foregroundStyle(hvfSupported == true ? .green : .orange)
+
+                Label(
+                    store.envStatus.hasEmulator ? "Emulator 就绪" : "Emulator 未就绪",
+                    systemImage: store.envStatus.hasEmulator ? "checkmark.circle.fill" : "xmark.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(store.envStatus.hasEmulator ? .green : .secondary)
+
+                Label(
+                    store.envStatus.hasPlatformTools ? "ADB 就绪" : "ADB 未就绪",
+                    systemImage: store.envStatus.hasPlatformTools ? "checkmark.circle.fill" : "xmark.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(store.envStatus.hasPlatformTools ? .green : .secondary)
+            }
+        }
+        .padding(18)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
     }
 
     private var storageSection: some View {
@@ -232,6 +286,64 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
+    }
+
+    private var aboutAndUpdateSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("关于与更新")
+                        .font(.headline)
+                    Text("DroidBox v\(store.currentAppVersion) · \(store.hostArch)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    Task { await store.checkForAppUpdates() }
+                } label: {
+                    if store.isCheckingAppUpdate {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("检查中...")
+                        }
+                    } else {
+                        Text("检查应用更新")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(store.isCheckingAppUpdate)
+            }
+
+            if let update = store.availableAppUpdate {
+                Divider()
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("发现新版本 v\(update.latestVersion)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.green)
+                        if !update.releaseNotes.isEmpty {
+                            Text(update.releaseNotes)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(3)
+                        }
+                    }
+                    Spacer()
+                    Button("前往下载") {
+                        store.openAppUpdateDownload()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            } else if let statusMsg = store.appUpdateStatusMessage {
+                Text(statusMsg)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(18)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
     }
