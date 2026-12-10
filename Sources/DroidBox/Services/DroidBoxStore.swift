@@ -12,9 +12,12 @@ final class DroidBoxStore {
     var showMenuBarIcon: Bool = true
     var launchAtLogin: Bool = false
     var favoriteAVDNames: Set<String> = []
+    var favoriteAppPackages: Set<String> = []
     var menuBarFavoritesOnly: Bool = false
     var appAppearance: AppAppearance = .system
     var appLanguage: AppLanguage = .system
+    var outputDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Desktop/DroidBox", isDirectory: true).path
 
     var envStatus: EnvironmentStatus = EnvironmentStatus()
     var storageBreakdown: StorageBreakdown = StorageBreakdown()
@@ -90,6 +93,12 @@ final class DroidBoxStore {
         let defaults = UserDefaults.standard
         if let favs = defaults.stringArray(forKey: "droidbox.favoriteAVDNames") {
             favoriteAVDNames = Set(favs)
+        }
+        if let favApps = defaults.stringArray(forKey: "droidbox.favoriteAppPackages") {
+            favoriteAppPackages = Set(favApps)
+        }
+        if let savedOutDir = defaults.string(forKey: "droidbox.outputDirectoryPath"), !savedOutDir.isEmpty {
+            outputDirectoryPath = savedOutDir
         }
         if defaults.object(forKey: "droidbox.menuBarFavoritesOnly") != nil {
             menuBarFavoritesOnly = defaults.bool(forKey: "droidbox.menuBarFavoritesOnly")
@@ -1659,6 +1668,58 @@ final class DroidBoxStore {
         return res?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
     }
 
+    func generateDiagnosticReport(hvfSupported: Bool?) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let sanitize: (String) -> String = { $0.replacingOccurrences(of: home, with: "~") }
+        let osVer = ProcessInfo.processInfo.operatingSystemVersionString
+        let hvfText = hvfSupported.map { $0 ? "Available" : "Unavailable" } ?? "Unknown"
+        let recentLogs = consoleLines.suffix(50).map(sanitize).joined(separator: "\n")
+
+        return """
+        ### DroidBox Diagnostic Report
+        - **App Version**: v\(currentAppVersion)
+        - **macOS**: \(osVer)
+        - **Host Arch**: \(hostArch)
+        - **Storage Mode**: \(storageMode.displayName) (`\(sanitize(currentSDKPath))`)
+        - **SDK Ready**: \(envStatus.isReady) (CLI: \(envStatus.hasAndroidCLI), ADB: \(envStatus.hasPlatformTools), Emulator: \(envStatus.hasEmulator))
+        - **HVF Virtualization**: \(hvfText)
+        - **AVDs**: \(avds.count) (Running: \(avds.filter { $0.state.isRunning }.count))
+        - **Physical Devices**: \(physicalDevices.count)
+
+        #### Recent CLI Logs (Last 50 lines)
+        ```
+        \(recentLogs.isEmpty ? "(empty)" : recentLogs)
+        ```
+        """
+    }
+
+    func copyDiagnosticReportToClipboard(hvfSupported: Bool?) {
+        let report = generateDiagnosticReport(hvfSupported: hvfSupported)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(report, forType: .string)
+        showToast(L10n.pick("已复制诊断报告到剪贴板", "Diagnostic report copied to clipboard", language: appLanguage))
+    }
+
+    func sendKeyEvent(_ keyCode: String, on target: ADBTarget) async {
+        let res = await runADB(serial: target.serial, arguments: ["shell", "input", "keyevent", keyCode], logCommand: false)
+        if res?.exitCode != 0 {
+            showToast(L10n.pick("按键发送失败，请检查 ADB 连接", "Key event failed; check ADB connection", language: appLanguage))
+        }
+    }
+
+    func rotateScreen(on target: ADBTarget) async {
+        let currentRes = await runADB(serial: target.serial, arguments: ["shell", "settings", "get", "system", "user_rotation"], logCommand: false)
+        let currentVal = Int(currentRes?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? "0") ?? 0
+        let nextVal = (currentVal + 1) % 4
+        _ = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "system", "accelerometer_rotation", "0"], logCommand: false)
+        let res = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "system", "user_rotation", "\(nextVal)"], logCommand: false)
+        if res?.exitCode == 0 {
+            showToast(L10n.pick("已旋转屏幕 (\(nextVal * 90)°)", "Rotated screen (\(nextVal * 90)°)", language: appLanguage))
+        } else {
+            showToast(L10n.pick("旋转屏幕失败", "Failed to rotate screen", language: appLanguage))
+        }
+    }
+
     func batchInstallAPKToRunningDevices(url: URL) async {
         await batchInstallAPKToConnectedDevices(url: url)
     }
@@ -2074,11 +2135,11 @@ final class DroidBoxStore {
 
     func takeScreenshot(of target: ADBTarget) async {
         guard let adbPath = envManager.adbPath(for: storageMode) else { return }
-        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let outDir = outputDirectoryURL()
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         let safeName = target.displayName.replacingOccurrences(of: " ", with: "_")
-        let outFile = desktop.appendingPathComponent("DroidBox_\(safeName)_\(formatter.string(from: Date())).png")
+        let outFile = outDir.appendingPathComponent("DroidBox_\(safeName)_\(formatter.string(from: Date())).png")
 
         let env = envManager.buildEnvironment(for: storageMode)
         appendLog("$ adb -s \(target.serial) exec-out screencap -p > \(outFile.path)")
@@ -2114,9 +2175,9 @@ final class DroidBoxStore {
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         let stamp = formatter.string(from: Date())
         let remotePath = "/sdcard/Download/droidbox_rec_\(stamp).mp4"
-        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let outDir = outputDirectoryURL()
         let safeName = target.displayName.replacingOccurrences(of: " ", with: "_")
-        let localURL = desktop.appendingPathComponent("DroidBox_\(safeName)_\(stamp).mp4")
+        let localURL = outDir.appendingPathComponent("DroidBox_\(safeName)_\(stamp).mp4")
 
         let env = envManager.buildEnvironment(for: storageMode)
         appendLog("$ adb -s \(target.serial) shell screenrecord \(remotePath)")
@@ -2279,11 +2340,11 @@ final class DroidBoxStore {
     }
 
     func exportBugreport(for target: ADBTarget) async {
-        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let outDir = outputDirectoryURL()
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         let safeName = target.displayName.replacingOccurrences(of: " ", with: "_")
-        let outURL = desktop.appendingPathComponent("DroidBox_\(safeName)_bugreport_\(formatter.string(from: Date())).zip")
+        let outURL = outDir.appendingPathComponent("DroidBox_\(safeName)_bugreport_\(formatter.string(from: Date())).zip")
         showToast("正在生成 Bugreport（可能需要数十秒）...")
         if let res = await runADB(serial: target.serial, arguments: ["bugreport", outURL.path]),
            res.exitCode == 0 {
@@ -2410,8 +2471,8 @@ final class DroidBoxStore {
             return
         }
 
-        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
-        let localURL = desktop.appendingPathComponent("\(packageName).apk")
+        let outDir = outputDirectoryURL()
+        let localURL = outDir.appendingPathComponent("\(packageName).apk")
         if let pullRes = await runADB(serial: target.serial, arguments: ["pull", remoteAPK, localURL.path]),
            pullRes.exitCode == 0 {
             showToast("已导出 APK 到桌面: \(packageName).apk")
@@ -2497,6 +2558,88 @@ final class DroidBoxStore {
         UserDefaults.standard.set(Array(favoriteAVDNames).sorted(), forKey: "droidbox.favoriteAVDNames")
     }
 
+    func isFavoriteApp(_ packageName: String) -> Bool {
+        favoriteAppPackages.contains(packageName)
+    }
+
+    func toggleFavoriteApp(_ packageName: String) {
+        if favoriteAppPackages.contains(packageName) {
+            favoriteAppPackages.remove(packageName)
+        } else {
+            favoriteAppPackages.insert(packageName)
+        }
+        UserDefaults.standard.set(Array(favoriteAppPackages).sorted(), forKey: "droidbox.favoriteAppPackages")
+    }
+
+    func outputDirectoryURL() -> URL {
+        let url = URL(fileURLWithPath: outputDirectoryPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    func setOutputDirectoryPath(_ path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        outputDirectoryPath = trimmed
+        UserDefaults.standard.set(trimmed, forKey: "droidbox.outputDirectoryPath")
+        _ = outputDirectoryURL()
+        showToast(L10n.pick("已更新导出目录", "Updated output directory", language: appLanguage))
+    }
+
+    func revealOutputDirectoryInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([outputDirectoryURL()])
+    }
+
+    func loadAutomationWorkflows() -> [AutomationWorkflow] {
+        guard let data = UserDefaults.standard.data(forKey: "droidbox.automationWorkflows"),
+              let list = try? JSONDecoder().decode([AutomationWorkflow].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    func saveAutomationWorkflows(_ workflows: [AutomationWorkflow]) {
+        if let data = try? JSONEncoder().encode(workflows) {
+            UserDefaults.standard.set(data, forKey: "droidbox.automationWorkflows")
+        }
+    }
+
+    func runAutomationWorkflow(_ workflow: AutomationWorkflow, on target: ADBTarget) async {
+        appendLog("$ 运行自动化流水线「\(workflow.name)」(\(workflow.steps.count) 步) -> \(target.displayName)")
+        for step in workflow.steps {
+            switch step.kind {
+            case .clearData:
+                let pkg = step.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !pkg.isEmpty {
+                    _ = await runADB(serial: target.serial, arguments: ["shell", "pm", "clear", pkg])
+                }
+            case .installAPK:
+                let path = step.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !path.isEmpty {
+                    await installAPK(url: URL(fileURLWithPath: path), on: target)
+                }
+            case .setDarkMode:
+                let enabled = ["true", "yes", "1"].contains(step.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                _ = await runADB(serial: target.serial, arguments: ["shell", "cmd", "uimode", "night", enabled ? "yes" : "no"])
+            case .setProxy:
+                let proxy = step.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if proxy.isEmpty {
+                    await clearDynamicHTTPProxy(on: target)
+                } else {
+                    await setDynamicHTTPProxy(proxy, on: target)
+                }
+            case .openDeepLink:
+                let uri = step.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !uri.isEmpty {
+                    _ = await runADB(serial: target.serial, arguments: ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", uri])
+                }
+            case .takeScreenshot:
+                await takeScreenshot(of: target)
+            }
+        }
+        showToast(L10n.pick("已完成流水线「\(workflow.name)」", "Completed workflow \"\(workflow.name)\"", language: appLanguage))
+    }
+
     func setMenuBarFavoritesOnly(_ value: Bool) {
         menuBarFavoritesOnly = value
         UserDefaults.standard.set(value, forKey: "droidbox.menuBarFavoritesOnly")
@@ -2531,6 +2674,7 @@ final class DroidBoxStore {
         case stop(avdName: String)
         case install(path: String, avdName: String?)
         case connect(hostPort: String)
+        case workflow(name: String, avdName: String?)
         case refresh
     }
 
@@ -2567,6 +2711,9 @@ final class DroidBoxStore {
         case "connect":
             guard let hostPort = query["host"], !hostPort.isEmpty else { return nil }
             return .connect(hostPort: hostPort)
+        case "workflow":
+            guard let name = query["name"], !name.isEmpty else { return nil }
+            return .workflow(name: name, avdName: query["avd"])
         case "refresh":
             return .refresh
         default:
@@ -2603,6 +2750,17 @@ final class DroidBoxStore {
             }
         case .connect(let hostPort):
             _ = await connectWirelessDevice(hostPort: hostPort)
+        case .workflow(let name, let avdName):
+            if let wf = loadAutomationWorkflows().first(where: { $0.name == name }) {
+                let target = avdName.flatMap { adbTarget(for: $0) } ?? allConnectedTargets.first
+                if let target {
+                    await runAutomationWorkflow(wf, on: target)
+                } else {
+                    showToast("当前没有已连接的设备")
+                }
+            } else {
+                showToast(L10n.pick("未找到流水线: \(name)", "Workflow not found: \(name)", language: appLanguage))
+            }
         case .refresh:
             refreshAll(userInitiated: true)
         }

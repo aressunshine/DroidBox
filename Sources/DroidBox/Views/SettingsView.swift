@@ -35,11 +35,18 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(L10n.pick("重启 ADB 服务", "Restart ADB Server", language: lang)) {
-                    Task { await store.restartADBServer() }
+                HStack(spacing: 8) {
+                    Button(L10n.pick("复制诊断报告", "Copy Diagnostics", language: lang)) {
+                        store.copyDiagnosticReportToClipboard(hvfSupported: hvfSupported)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button(L10n.pick("重启 ADB 服务", "Restart ADB Server", language: lang)) {
+                        Task { await store.restartADBServer() }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!store.envStatus.hasPlatformTools)
                 }
-                .buttonStyle(.bordered)
-                .disabled(!store.envStatus.hasPlatformTools)
             }
 
             Divider()
@@ -176,6 +183,30 @@ struct SettingsView: View {
             Divider()
 
             storageBar
+
+            Divider()
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.pick("截屏 / 录屏 / 导出归档目录", "Captures & Exports Output Folder", language: lang))
+                        .font(.subheadline.weight(.medium))
+                    Text(store.outputDirectoryPath)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer()
+                Button(L10n.pick("打开", "Open", language: lang)) {
+                    store.revealOutputDirectoryInFinder()
+                }
+                .buttonStyle(.bordered)
+
+                Button(L10n.pick("更改...", "Change...", language: lang)) {
+                    pickOutputDirectory()
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .padding(18)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
@@ -458,6 +489,17 @@ struct SettingsView: View {
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
             store.setStorageMode(.custom(url.path))
+        }
+    }
+
+    private func pickOutputDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            store.setOutputDirectoryPath(url.path)
         }
     }
 

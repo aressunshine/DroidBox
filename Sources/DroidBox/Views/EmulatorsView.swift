@@ -372,6 +372,10 @@ struct EmulatorsView: View {
                 .padding(.vertical, 6)
                 .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
+
+            if let target = avd.adbTarget {
+                miniRemoteBar(for: target)
+            }
         }
         .padding(16)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
@@ -453,103 +457,107 @@ struct EmulatorsView: View {
         let target = device.adbTarget
         let isDropTarget = targetedAVDName == device.serial
 
-        return HStack(spacing: 16) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(LinearGradient(colors: [.blue.opacity(0.25), .cyan.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(Color.blue.opacity(0.6), lineWidth: 2)
-                Image(systemName: device.isWireless ? "wifi" : "cable.connector")
-                    .font(.caption)
-                    .foregroundStyle(.blue)
-            }
-            .frame(width: 30, height: 48)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Button {
-                        store.toggleFavoriteAVD(device.serial)
-                    } label: {
-                        Image(systemName: store.isFavoriteAVD(device.serial) ? "star.fill" : "star")
-                            .font(.caption)
-                            .foregroundStyle(store.isFavoriteAVD(device.serial) ? .yellow : .secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(store.isFavoriteAVD(device.serial) ? "取消收藏" : "收藏置顶")
-
-                    Text(device.displayName)
-                        .font(.headline)
-                        .lineLimit(1)
-
-                    Text(device.isWireless ? "无线真机" : "USB 真机")
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(Color.blue.opacity(0.14), in: Capsule())
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(LinearGradient(colors: [.blue.opacity(0.25), .cyan.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(Color.blue.opacity(0.6), lineWidth: 2)
+                    Image(systemName: device.isWireless ? "wifi" : "cable.connector")
+                        .font(.caption)
                         .foregroundStyle(.blue)
                 }
+                .frame(width: 30, height: 48)
 
-                Text(device.serial)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Button {
+                            store.toggleFavoriteAVD(device.serial)
+                        } label: {
+                            Image(systemName: store.isFavoriteAVD(device.serial) ? "star.fill" : "star")
+                                .font(.caption)
+                                .foregroundStyle(store.isFavoriteAVD(device.serial) ? .yellow : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(store.isFavoriteAVD(device.serial) ? "取消收藏" : "收藏置顶")
 
-            Spacer()
+                        Text(device.displayName)
+                            .font(.headline)
+                            .lineLimit(1)
 
-            HStack(spacing: 8) {
-                Button(L10n.pick("投屏", "Mirror", language: store.appLanguage)) {
-                    store.mirrorDeviceWithScrcpy(target)
-                }
-                .buttonStyle(.borderedProminent)
-                .help(store.hasScrcpy
-                      ? L10n.pick("使用 scrcpy 投屏到 Mac", "Mirror screen via scrcpy", language: store.appLanguage)
-                      : L10n.pick("需安装 scrcpy (brew install scrcpy)", "Requires scrcpy (brew install scrcpy)", language: store.appLanguage))
-
-                Button(L10n.pick("安装 APK", "Install APK", language: store.appLanguage)) {
-                    let panel = NSOpenPanel()
-                    panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
-                    panel.allowsMultipleSelection = false
-                    panel.canChooseDirectories = false
-                    if panel.runModal() == .OK, let url = panel.url {
-                        Task { await store.installAPK(url: url, on: target) }
+                        Text(device.isWireless ? "无线真机" : "USB 真机")
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Color.blue.opacity(0.14), in: Capsule())
+                            .foregroundStyle(.blue)
                     }
-                }
-                .buttonStyle(.bordered)
 
-                Button {
-                    Task { await store.toggleScreenRecord(for: target) }
-                } label: {
-                    let isRecording = store.recordingSerials.contains(target.serial)
-                    Image(systemName: isRecording ? "stop.circle.fill" : "record.circle")
+                    Text(device.serial)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.bordered)
-                .tint(store.recordingSerials.contains(target.serial) ? .red : nil)
-                .help("录屏并保存到桌面")
 
-                Button {
-                    Task { await store.takeScreenshot(of: target) }
-                } label: {
-                    Image(systemName: "camera")
-                }
-                .buttonStyle(.bordered)
-                .help("截屏并保存到桌面")
+                Spacer()
 
-                Button {
-                    debuggingTarget = target
-                } label: {
-                    Image(systemName: "wrench.and.screwdriver")
-                }
-                .buttonStyle(.bordered)
-                .help("ADB 调试工具")
+                HStack(spacing: 8) {
+                    Button(L10n.pick("投屏", "Mirror", language: store.appLanguage)) {
+                        store.mirrorDeviceWithScrcpy(target)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .help(store.hasScrcpy
+                          ? L10n.pick("使用 scrcpy 投屏到 Mac", "Mirror screen via scrcpy", language: store.appLanguage)
+                          : L10n.pick("需安装 scrcpy (brew install scrcpy)", "Requires scrcpy (brew install scrcpy)", language: store.appLanguage))
 
-                if device.isWireless {
-                    Button("断开") {
-                        Task { await store.disconnectWirelessDevice(serial: device.serial) }
+                    Button(L10n.pick("安装 APK", "Install APK", language: store.appLanguage)) {
+                        let panel = NSOpenPanel()
+                        panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+                        panel.allowsMultipleSelection = false
+                        panel.canChooseDirectories = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            Task { await store.installAPK(url: url, on: target) }
+                        }
                     }
                     .buttonStyle(.bordered)
-                    .tint(.red)
+
+                    Button {
+                        Task { await store.toggleScreenRecord(for: target) }
+                    } label: {
+                        let isRecording = store.recordingSerials.contains(target.serial)
+                        Image(systemName: isRecording ? "stop.circle.fill" : "record.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(store.recordingSerials.contains(target.serial) ? .red : nil)
+                    .help("录屏并保存到桌面")
+
+                    Button {
+                        Task { await store.takeScreenshot(of: target) }
+                    } label: {
+                        Image(systemName: "camera")
+                    }
+                    .buttonStyle(.bordered)
+                    .help("截屏并保存到桌面")
+
+                    Button {
+                        debuggingTarget = target
+                    } label: {
+                        Image(systemName: "wrench.and.screwdriver")
+                    }
+                    .buttonStyle(.bordered)
+                    .help("ADB 调试工具")
+
+                    if device.isWireless {
+                        Button("断开") {
+                            Task { await store.disconnectWirelessDevice(serial: device.serial) }
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.red)
+                    }
                 }
             }
+
+            miniRemoteBar(for: target)
         }
         .padding(16)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
@@ -577,6 +585,58 @@ struct EmulatorsView: View {
             }
             return true
         }
+    }
+
+    private func miniRemoteBar(for target: ADBTarget) -> some View {
+        let lang = store.appLanguage
+        return HStack(spacing: 8) {
+            Text(L10n.pick("遥控", "Remote", language: lang))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+
+            Button {
+                Task { await store.sendKeyEvent("4", on: target) }
+            } label: {
+                Label(L10n.pick("返回", "Back", language: lang), systemImage: "chevron.backward")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+
+            Button {
+                Task { await store.sendKeyEvent("3", on: target) }
+            } label: {
+                Label(L10n.pick("主页", "Home", language: lang), systemImage: "circle")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+
+            Button {
+                Task { await store.sendKeyEvent("187", on: target) }
+            } label: {
+                Label(L10n.pick("多任务", "Recents", language: lang), systemImage: "square")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+
+            Button {
+                Task { await store.rotateScreen(on: target) }
+            } label: {
+                Label(L10n.pick("旋转", "Rotate", language: lang), systemImage: "rotate.right")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+
+            Button {
+                Task { await store.sendKeyEvent("26", on: target) }
+            } label: {
+                Label(L10n.pick("电源", "Power", language: lang), systemImage: "power")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+
+            Spacer()
+        }
+        .padding(.top, 2)
     }
 
     private var wirelessConnectSheet: some View {

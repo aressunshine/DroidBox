@@ -49,6 +49,12 @@ struct ADBDebugSheet: View {
     @State private var darkModeEnabled: Bool = false
     @State private var presets: [DebugScenePreset] = []
     @State private var newPresetName: String = ""
+    @State private var workflows: [AutomationWorkflow] = []
+    @State private var newWorkflowName: String = ""
+    @State private var wfClearPackage: String = ""
+    @State private var wfAPKPath: String = ""
+    @State private var wfDeepLink: String = ""
+    @State private var wfTakeScreenshot: Bool = true
 
     // File browser state
     @State private var currentRemotePath: String = "/sdcard"
@@ -78,8 +84,13 @@ struct ADBDebugSheet: View {
 
     private var filteredApps: [InstalledApp] {
         let q = appSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return apps }
-        return apps.filter { $0.packageName.lowercased().contains(q) }
+        let base = q.isEmpty ? apps : apps.filter { $0.packageName.lowercased().contains(q) }
+        return base.sorted { lhs, rhs in
+            let lFav = store.isFavoriteApp(lhs.packageName)
+            let rFav = store.isFavoriteApp(rhs.packageName)
+            if lFav != rFav { return lFav && !rFav }
+            return lhs.packageName < rhs.packageName
+        }
     }
 
     private var filteredLogcatLines: [String] {
@@ -358,6 +369,80 @@ struct ADBDebugSheet: View {
                     .padding(8)
                 }
 
+                GroupBox(L10n.pick("自动化回归流水线 (Action Workflows)", "Automation Workflows", language: store.appLanguage)) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            TextField(L10n.pick("流水线名称（如 回归准备）", "Workflow name", language: store.appLanguage), text: $newWorkflowName)
+                                .textFieldStyle(.roundedBorder)
+                            TextField(L10n.pick("清数据包名（可选）", "Clear pkg (optional)", language: store.appLanguage), text: $wfClearPackage)
+                                .textFieldStyle(.roundedBorder)
+                            TextField(L10n.pick("Deep Link（可选）", "Deep Link (optional)", language: store.appLanguage), text: $wfDeepLink)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        HStack(spacing: 8) {
+                            TextField(L10n.pick("APK 路径（可选）", "APK path (optional)", language: store.appLanguage), text: $wfAPKPath)
+                                .textFieldStyle(.roundedBorder)
+                            Toggle(L10n.pick("末尾截屏", "Screenshot", language: store.appLanguage), isOn: $wfTakeScreenshot)
+                            Button(L10n.pick("保存流水线", "Save Workflow", language: store.appLanguage)) {
+                                let name = newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !name.isEmpty else { return }
+                                var steps: [AutomationWorkflowStep] = []
+                                if !wfClearPackage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    steps.append(AutomationWorkflowStep(kind: .clearData, value: wfClearPackage))
+                                }
+                                if !wfAPKPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    steps.append(AutomationWorkflowStep(kind: .installAPK, value: wfAPKPath))
+                                }
+                                steps.append(AutomationWorkflowStep(kind: .setDarkMode, value: darkModeEnabled ? "true" : "false"))
+                                if !dynamicProxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    steps.append(AutomationWorkflowStep(kind: .setProxy, value: dynamicProxy))
+                                }
+                                if !wfDeepLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    steps.append(AutomationWorkflowStep(kind: .openDeepLink, value: wfDeepLink))
+                                }
+                                if wfTakeScreenshot {
+                                    steps.append(AutomationWorkflowStep(kind: .takeScreenshot))
+                                }
+                                let wf = AutomationWorkflow(name: name, steps: steps)
+                                workflows.append(wf)
+                                store.saveAutomationWorkflows(workflows)
+                                newWorkflowName = ""
+                                store.showToast(L10n.pick("已保存流水线「\(name)」", "Saved workflow \"\(name)\"", language: store.appLanguage))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+
+                        if !workflows.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(workflows) { wf in
+                                        HStack(spacing: 4) {
+                                            Button("▶ \(wf.name) (\(wf.steps.count))") {
+                                                Task { await store.runAutomationWorkflow(wf, on: target) }
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+
+                                            Button {
+                                                workflows.removeAll { $0.id == wf.id }
+                                                store.saveAutomationWorkflows(workflows)
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+
                 GroupBox("开发者选项与动态全局代理") {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
@@ -564,6 +649,7 @@ struct ADBDebugSheet: View {
         }
         .onAppear {
             presets = store.loadScenePresets()
+            workflows = store.loadAutomationWorkflows()
         }
     }
 
@@ -719,6 +805,15 @@ struct ADBDebugSheet: View {
             } else {
                 List(filteredApps) { app in
                     HStack {
+                        Button {
+                            store.toggleFavoriteApp(app.packageName)
+                        } label: {
+                            Image(systemName: store.isFavoriteApp(app.packageName) ? "star.fill" : "star")
+                                .font(.caption)
+                                .foregroundStyle(store.isFavoriteApp(app.packageName) ? .yellow : .secondary)
+                        }
+                        .buttonStyle(.plain)
+
                         Text(app.packageName)
                             .font(.system(.callout, design: .monospaced))
                             .lineLimit(1)

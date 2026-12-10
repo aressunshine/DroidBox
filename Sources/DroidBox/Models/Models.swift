@@ -342,6 +342,40 @@ struct DroidBoxBundle: Codable, Equatable, Identifiable {
     var scenePresets: [DebugScenePreset]
 }
 
+enum AutomationStepKind: String, Codable, CaseIterable, Identifiable {
+    case clearData
+    case installAPK
+    case setDarkMode
+    case setProxy
+    case openDeepLink
+    case takeScreenshot
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .clearData: return L10n.pick("清除应用数据", "Clear App Data")
+        case .installAPK: return L10n.pick("安装 APK", "Install APK")
+        case .setDarkMode: return L10n.pick("设置深色模式", "Set Dark Mode")
+        case .setProxy: return L10n.pick("设置全局代理", "Set HTTP Proxy")
+        case .openDeepLink: return L10n.pick("拉起 Deep Link", "Open Deep Link")
+        case .takeScreenshot: return L10n.pick("截屏保存", "Take Screenshot")
+        }
+    }
+}
+
+struct AutomationWorkflowStep: Codable, Equatable, Identifiable {
+    var id: UUID = UUID()
+    var kind: AutomationStepKind
+    var value: String = ""
+}
+
+struct AutomationWorkflow: Codable, Equatable, Identifiable {
+    var id: UUID = UUID()
+    var name: String
+    var steps: [AutomationWorkflowStep]
+}
+
 struct AVDLaunchConfig: Codable, Equatable {
     var httpProxy: String = ""
     var dnsServer: String = ""

@@ -324,6 +324,25 @@ final class DroidBoxTests: XCTestCase {
         let decoded = try DroidBoxStore.decodeDroidBoxBundle(from: data)
         XCTAssertEqual(decoded, bundle)
     }
+
+    func testAutomationWorkflowCodableAndURLParse() throws {
+        let wf = AutomationWorkflow(
+            name: "QA_Flow",
+            steps: [
+                AutomationWorkflowStep(kind: .clearData, value: "com.example.demo"),
+                AutomationWorkflowStep(kind: .setDarkMode, value: "true"),
+                AutomationWorkflowStep(kind: .openDeepLink, value: "myapp://home")
+            ]
+        )
+        let data = try JSONEncoder().encode([wf])
+        let decoded = try JSONDecoder().decode([AutomationWorkflow].self, from: data)
+        XCTAssertEqual(decoded, [wf])
+
+        XCTAssertEqual(
+            DroidBoxStore.parseIncomingURL(URL(string: "droidbox://workflow?name=QA_Flow&avd=pixel_35")!),
+            .workflow(name: "QA_Flow", avdName: "pixel_35")
+        )
+    }
 }
 
 final class MockCLIRunner: CLIRunning, @unchecked Sendable {
@@ -705,5 +724,57 @@ final class DroidBoxStoreMockTests: XCTestCase {
         store.physicalDevices = [PhysicalDevice(serial: "R5CT12345AB", model: "Pixel", product: "p", isWireless: false)]
         await store.batchSetDarkMode(true)
         XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "R5CT12345AB", "shell", "cmd", "uimode", "night", "yes"] })
+    }
+
+    func testRemoteBarAndDiagnosticReport() async {
+        mockRunner.handler = { _, args in
+            if args.contains("user_rotation") && args.contains("get") {
+                return CLIResult(exitCode: 0, stdout: "1\n", stderr: "")
+            }
+            return CLIResult(exitCode: 0, stdout: "", stderr: "")
+        }
+
+        let target = ADBTarget(serial: "emulator-5554", displayName: "pixel_test", isEmulator: true)
+        await store.sendKeyEvent("4", on: target)
+        XCTAssertTrue(mockRunner.calls.contains {
+            $0.arguments == ["-s", "emulator-5554", "shell", "input", "keyevent", "4"]
+        })
+
+        await store.rotateScreen(on: target)
+        XCTAssertTrue(mockRunner.calls.contains {
+            $0.arguments == ["-s", "emulator-5554", "shell", "settings", "put", "system", "user_rotation", "2"]
+        })
+
+        let report = store.generateDiagnosticReport(hvfSupported: true)
+        XCTAssertTrue(report.contains("DroidBox Diagnostic Report"))
+        XCTAssertTrue(report.contains("Available"))
+        XCTAssertFalse(report.contains(FileManager.default.homeDirectoryForCurrentUser.path))
+    }
+
+    func testOutputDirAppFavoritesAndRunWorkflow() async {
+        let customOut = tempSDK.appendingPathComponent("Captures", isDirectory: true)
+        store.setOutputDirectoryPath(customOut.path)
+        XCTAssertEqual(store.outputDirectoryURL().path, customOut.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: customOut.path))
+
+        XCTAssertFalse(store.isFavoriteApp("com.example.demo"))
+        store.toggleFavoriteApp("com.example.demo")
+        XCTAssertTrue(store.isFavoriteApp("com.example.demo"))
+
+        let target = ADBTarget(serial: "emulator-5554", displayName: "pixel_test", isEmulator: true)
+        let wf = AutomationWorkflow(
+            name: "Regression",
+            steps: [
+                AutomationWorkflowStep(kind: .clearData, value: "com.example.demo"),
+                AutomationWorkflowStep(kind: .setDarkMode, value: "true"),
+                AutomationWorkflowStep(kind: .setProxy, value: "127.0.0.1:8888"),
+                AutomationWorkflowStep(kind: .openDeepLink, value: "myapp://test")
+            ]
+        )
+        await store.runAutomationWorkflow(wf, on: target)
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "pm", "clear", "com.example.demo"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "cmd", "uimode", "night", "yes"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "settings", "put", "global", "http_proxy", "127.0.0.1:8888"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "myapp://test"] })
     }
 }
