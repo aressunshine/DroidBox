@@ -69,8 +69,11 @@ fi
 
 if command -v codesign >/dev/null 2>&1; then
     echo "Signing $APP_DIR (identity: $SIGN_IDENTITY)..."
-    codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" \
-        --entitlements "$ROOT_DIR/Resources/DroidBox.entitlements" "$APP_DIR" || true
+    CODESIGN_ARGS=(--force --deep --sign "$SIGN_IDENTITY" --entitlements "$ROOT_DIR/Resources/DroidBox.entitlements")
+    if [ "$SIGN_IDENTITY" != "-" ]; then
+        CODESIGN_ARGS+=(--options runtime)
+    fi
+    codesign "${CODESIGN_ARGS[@]}" "$APP_DIR"
 fi
 
 echo "Done: $APP_DIR (v$RESOLVED_VERSION, build $RESOLVED_BUILD)"

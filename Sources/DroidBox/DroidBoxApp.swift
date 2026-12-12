@@ -26,7 +26,9 @@ struct DroidBoxApp: App {
                 .frame(minWidth: 820, minHeight: 560)
                 .onAppear {
                     appDelegate.store = store
-                    store.applyNSAppearance()
+                    DispatchQueue.main.async {
+                        store.applyNSAppearance()
+                    }
                 }
                 .onOpenURL { url in
                     if url.isFileURL && url.pathExtension.lowercased() == "droidbox" {

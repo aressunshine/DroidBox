@@ -136,7 +136,11 @@ struct ContentView: View {
                     ForEach(SidebarTab.allCases) { tab in
                         NavigationLink(value: tab) {
                             HStack {
-                                Label(tab.localizedTitle, systemImage: tab.systemImage)
+                                HStack(spacing: 8) {
+                                    Image(systemName: tab.systemImage)
+                                        .frame(width: 16, alignment: .center)
+                                    Text(tab.localizedTitle)
+                                }
                                 Spacer()
                                 if tab == .emulators {
                                     let runningCount = store.avds.filter { $0.state.isRunning }.count

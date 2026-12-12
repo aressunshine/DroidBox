@@ -939,6 +939,7 @@ final class DroidBoxStore {
             return
         }
 
+        let existingAVDNames = Set(avds.map(\.name))
         creationStatusText = "正在准备创建模拟器..."
         let env = envManager.buildEnvironment(for: storageMode)
         do {
@@ -960,6 +961,7 @@ final class DroidBoxStore {
                     }
                 }
                 if res.exitCode == 0 {
+                    ensureHardwareKeyboardEnabled(for: cleanName)
                     await refreshAVDs()
                     creationStatusText = ""
                     showToast("已创建模拟器 \(cleanName)")
@@ -983,6 +985,9 @@ final class DroidBoxStore {
                 }
                 if res.exitCode == 0 {
                     await refreshAVDs()
+                    for avd in avds where !existingAVDNames.contains(avd.name) {
+                        ensureHardwareKeyboardEnabled(for: avd.name)
+                    }
                     creationStatusText = ""
                     showToast("已基于 \(profileId) 创建模拟器")
                     return
@@ -1339,6 +1344,13 @@ final class DroidBoxStore {
             }
         }
         return config
+    }
+
+    private func ensureHardwareKeyboardEnabled(for avdName: String) {
+        let url = avdConfigINIURL(for: avdName)
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let updated = Self.updatingINIContent(content, with: ["hw.keyboard": "yes"])
+        try? updated.write(to: url, atomically: true, encoding: .utf8)
     }
 
     @discardableResult
@@ -2656,8 +2668,10 @@ final class DroidBoxStore {
         case .light: NSAppearance(named: .aqua)
         case .dark: NSAppearance(named: .darkAqua)
         }
-        NSApp?.appearance = target
-        for window in NSApp?.windows ?? [] {
+        if NSApp?.appearance != target {
+            NSApp?.appearance = target
+        }
+        for window in NSApp?.windows ?? [] where window.appearance != target {
             window.appearance = target
         }
     }
