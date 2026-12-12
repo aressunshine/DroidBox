@@ -1,4 +1,5 @@
 import XCTest
+import Observation
 @testable import DroidBox
 
 final class DroidBoxTests: XCTestCase {
@@ -126,6 +127,53 @@ final class DroidBoxTests: XCTestCase {
 
         let breakdown = StorageBreakdown(sdkBytes: 100, avdBytes: 200, jdkBytes: 50)
         XCTAssertEqual(breakdown.totalBytes, 350)
+    }
+
+    func testHostJDKInspectionDoesNotBlockMainActor() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DroidBoxTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let javaHome = root.appendingPathComponent("jdk/Contents/Home", isDirectory: true)
+        let javaBin = javaHome.appendingPathComponent("bin/java")
+        try FileManager.default.createDirectory(at: javaBin.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let startedMarker = root.appendingPathComponent("java-started")
+        let finishedMarker = root.appendingPathComponent("java-finished")
+        let script = """
+        #!/bin/sh
+        touch "\(startedMarker.path)"
+        sleep 1
+        touch "\(finishedMarker.path)"
+        echo 'openjdk version "17.0.1"' >&2
+        """
+        try script.write(to: javaBin, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: javaBin.path)
+
+        let manager = EnvironmentManager(
+            appSupportRoot: root.appendingPathComponent("app-support", isDirectory: true),
+            hostJDKCandidates: [javaHome]
+        )
+        let inspection = await MainActor.run {
+            Task { await manager.inspectStatus(for: .standardExisting) }
+        }
+        let mainActorProbe = Task { @MainActor in
+            for _ in 0..<200 {
+                if FileManager.default.fileExists(atPath: startedMarker.path) {
+                    return manager.javaHomeURL(for: .standardExisting) == nil
+                        && !FileManager.default.fileExists(atPath: finishedMarker.path)
+                }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return false
+        }
+
+        let actorStayedResponsive = await mainActorProbe.value
+        XCTAssertTrue(actorStayedResponsive)
+        let status = await inspection.value
+        XCTAssertTrue(status.hasJava)
+        XCTAssertEqual(status.javaMajorVersion, 17)
+        XCTAssertEqual(manager.javaHomeURL(for: .standardExisting), javaHome)
     }
 
     func testParsePhysicalDevices() {
@@ -396,6 +444,19 @@ final class MockCLIRunner: CLIRunning, @unchecked Sendable {
     }
 }
 
+private final class ObservationChangeFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var changed: Bool {
+        lock.withLock { value }
+    }
+
+    func markChanged() {
+        lock.withLock { value = true }
+    }
+}
+
 @MainActor
 final class DroidBoxStoreMockTests: XCTestCase {
     private var tempSDK: URL!
@@ -403,6 +464,7 @@ final class DroidBoxStoreMockTests: XCTestCase {
     private var store: DroidBoxStore!
 
     override func setUp() async throws {
+        UserDefaults.standard.removeObject(forKey: "droidbox.favoriteAppPackages")
         tempSDK = FileManager.default.temporaryDirectory
             .appendingPathComponent("DroidBoxTests_\(UUID().uuidString)", isDirectory: true)
         let adbURL = tempSDK.appendingPathComponent("platform-tools/adb")
@@ -587,6 +649,128 @@ final class DroidBoxStoreMockTests: XCTestCase {
 
         await store.handleIncomingURL(URL(string: "droidbox://connect?host=192.168.1.88:5555")!)
         XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["connect", "192.168.1.88:5555"] })
+    }
+
+    func testRefreshingAVDAndDeviceSnapshotPublishesOnlyDifferences() async throws {
+        let avdName = "poll_test_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
+        let secondAVDName = "\(avdName)_second"
+        let thirdAVDName = "\(avdName)_third"
+        let androidURL = tempSDK.appendingPathComponent("cmdline-tools/latest/bin/android")
+        try FileManager.default.createDirectory(at: androidURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(
+            atPath: androidURL.path,
+            contents: Data(),
+            attributes: [.posixPermissions: 0o755]
+        )
+
+        let physicalDevice = PhysicalDevice(
+            serial: "TEST-\(UUID().uuidString)",
+            model: "Pixel_8_Pro",
+            product: "husky",
+            isWireless: false
+        )
+        let secondPhysicalDevice = PhysicalDevice(
+            serial: "192.0.2.\(Int.random(in: 1...254)):5555",
+            model: "Pixel_9",
+            product: "tokay",
+            isWireless: true
+        )
+        let avd = AVDDevice(
+            name: avdName,
+            profileName: "Android Device",
+            apiDisplay: "Android",
+            arch: store.hostArch,
+            isTablet: false
+        )
+        let secondAVD = AVDDevice(
+            name: secondAVDName,
+            profileName: "Android Device",
+            apiDisplay: "Android",
+            arch: store.hostArch,
+            isTablet: false
+        )
+        let thirdAVD = AVDDevice(
+            name: thirdAVDName,
+            profileName: "Android Device",
+            apiDisplay: "Android",
+            arch: store.hostArch,
+            isTablet: false
+        )
+        store.avds = [avd]
+        store.physicalDevices = [physicalDevice]
+        store.avdLaunchErrors = [:]
+
+        func setRunnerSnapshot(avdNames: [String], devices: [PhysicalDevice]) {
+            mockRunner.handler = { _, args in
+                if args.contains("emulator"), args.contains("list") {
+                    return CLIResult(exitCode: 0, stdout: avdNames.joined(separator: "\n") + "\n", stderr: "")
+                }
+                if args == ["devices", "-l"] {
+                    let lines = devices.map {
+                        "\($0.serial) device product:\($0.product) model:\($0.model) transport_id:1"
+                    }
+                    return CLIResult(
+                        exitCode: 0,
+                        stdout: (["List of devices attached"] + lines).joined(separator: "\n") + "\n",
+                        stderr: ""
+                    )
+                }
+                return CLIResult(exitCode: 0, stdout: "", stderr: "")
+            }
+        }
+        setRunnerSnapshot(avdNames: [avdName], devices: [physicalDevice])
+
+        func observeRefreshState() -> (avds: ObservationChangeFlag, devices: ObservationChangeFlag, errors: ObservationChangeFlag) {
+            let avdChanges = ObservationChangeFlag()
+            let deviceChanges = ObservationChangeFlag()
+            let errorChanges = ObservationChangeFlag()
+            withObservationTracking { _ = store.avds } onChange: { avdChanges.markChanged() }
+            withObservationTracking { _ = store.physicalDevices } onChange: { deviceChanges.markChanged() }
+            withObservationTracking { _ = store.avdLaunchErrors } onChange: { errorChanges.markChanged() }
+            return (avdChanges, deviceChanges, errorChanges)
+        }
+
+        let unchangedSnapshot = observeRefreshState()
+        await store.refreshAVDs()
+
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments.contains("emulator") && $0.arguments.contains("list") })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["devices", "-l"] })
+        XCTAssertEqual(store.avds, [avd])
+        XCTAssertEqual(store.physicalDevices, [physicalDevice])
+        XCTAssertFalse(unchangedSnapshot.avds.changed, "An unchanged AVD snapshot should not invalidate observers.")
+        XCTAssertFalse(unchangedSnapshot.devices.changed, "An unchanged device snapshot should not invalidate observers.")
+        XCTAssertFalse(unchangedSnapshot.errors.changed, "Unchanged launch errors should not invalidate observers.")
+
+        setRunnerSnapshot(avdNames: [avdName, secondAVDName], devices: [physicalDevice, secondPhysicalDevice])
+        let combinedChanges = observeRefreshState()
+        await store.refreshAVDs()
+        XCTAssertEqual(store.avds, [avd, secondAVD])
+        XCTAssertEqual(store.physicalDevices, [physicalDevice, secondPhysicalDevice])
+        XCTAssertTrue(combinedChanges.avds.changed, "A changed AVD list should be published.")
+        XCTAssertTrue(combinedChanges.devices.changed, "A changed physical-device list should be published.")
+        XCTAssertFalse(combinedChanges.errors.changed, "Unchanged launch errors should not be published.")
+
+        setRunnerSnapshot(avdNames: [avdName, secondAVDName], devices: [secondPhysicalDevice])
+        let physicalOnlyChanges = observeRefreshState()
+        await store.refreshAVDs()
+        XCTAssertEqual(store.avds, [avd, secondAVD])
+        XCTAssertEqual(store.physicalDevices, [secondPhysicalDevice])
+        XCTAssertFalse(physicalOnlyChanges.avds.changed, "An unchanged AVD list should not be published.")
+        XCTAssertTrue(physicalOnlyChanges.devices.changed, "A changed physical-device list should be published.")
+
+        setRunnerSnapshot(avdNames: [avdName, secondAVDName, thirdAVDName], devices: [secondPhysicalDevice])
+        let avdOnlyChanges = observeRefreshState()
+        await store.refreshAVDs()
+        XCTAssertEqual(store.avds, [avd, secondAVD, thirdAVD])
+        XCTAssertEqual(store.physicalDevices, [secondPhysicalDevice])
+        XCTAssertTrue(avdOnlyChanges.avds.changed, "A changed AVD list should be published.")
+        XCTAssertFalse(avdOnlyChanges.devices.changed, "An unchanged physical-device list should not be published.")
+
+        let stableAfterChanges = observeRefreshState()
+        await store.refreshAVDs()
+        XCTAssertFalse(stableAfterChanges.avds.changed)
+        XCTAssertFalse(stableAfterChanges.devices.changed)
+        XCTAssertFalse(stableAfterChanges.errors.changed)
     }
 
     func testAppAppearancePersistence() {

@@ -8,10 +8,16 @@ final class EnvironmentManager: @unchecked Sendable {
     let standardSDKURL: URL
     let standardAVDURL: URL
 
-    init() {
+    private let hostJDKCandidateOverride: [URL]?
+    private let hostJDKCacheLock = NSLock()
+    private var cachedHostJDK: (url: URL, major: Int)?
+    private var hasCachedHostJDKScan = false
+
+    init(appSupportRoot appSupportRootOverride: URL? = nil, hostJDKCandidates: [URL]? = nil) {
         let fm = FileManager.default
-        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        self.appSupportRoot = appSupport.appendingPathComponent("DroidBox", isDirectory: true)
+        let appSupport = appSupportRootOverride
+            ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!.appendingPathComponent("DroidBox", isDirectory: true)
+        self.appSupportRoot = appSupport
         self.isolatedSDKURL = appSupportRoot.appendingPathComponent("sdk", isDirectory: true)
         self.isolatedAVDURL = appSupportRoot.appendingPathComponent(".android/avd", isDirectory: true)
         self.isolatedJDKURL = appSupportRoot.appendingPathComponent("jdk", isDirectory: true)
@@ -19,6 +25,7 @@ final class EnvironmentManager: @unchecked Sendable {
         let home = fm.homeDirectoryForCurrentUser
         self.standardSDKURL = home.appendingPathComponent("Library/Android/sdk", isDirectory: true)
         self.standardAVDURL = home.appendingPathComponent(".android/avd", isDirectory: true)
+        self.hostJDKCandidateOverride = hostJDKCandidates
     }
 
     var hostArch: String {
@@ -65,6 +72,19 @@ final class EnvironmentManager: @unchecked Sendable {
     }
 
     private func selectBestHostJDK() -> (url: URL, major: Int)? {
+        hostJDKCacheLock.lock()
+        let cached = hasCachedHostJDKScan ? cachedHostJDK : nil
+        hostJDKCacheLock.unlock()
+        return cached
+    }
+
+    private func refreshHostJDKCache() -> (url: URL, major: Int)? {
+        let best = discoverBestHostJDK()
+        cacheHostJDKScan(best)
+        return best
+    }
+
+    private func discoverBestHostJDK() -> (url: URL, major: Int)? {
         var best: (url: URL, major: Int)?
         for home in hostJDKHomeCandidates() {
             guard let major = readJavaMajorVersion(javaHome: home) else { continue }
@@ -73,6 +93,13 @@ final class EnvironmentManager: @unchecked Sendable {
             }
         }
         return best
+    }
+
+    private func cacheHostJDKScan(_ result: (url: URL, major: Int)?) {
+        hostJDKCacheLock.lock()
+        cachedHostJDK = result
+        hasCachedHostJDKScan = true
+        hostJDKCacheLock.unlock()
     }
 
     private func validIsolatedJDKHome() -> URL? {
@@ -88,6 +115,10 @@ final class EnvironmentManager: @unchecked Sendable {
     }
 
     private func hostJDKHomeCandidates() -> [URL] {
+        if let hostJDKCandidateOverride {
+            return hostJDKCandidateOverride
+        }
+
         let fm = FileManager.default
         var results: [URL] = []
         let staticPaths = [
@@ -214,7 +245,13 @@ final class EnvironmentManager: @unchecked Sendable {
         return env
     }
 
-    func inspectStatus(for mode: SDKStorageMode) -> EnvironmentStatus {
+    func inspectStatus(for mode: SDKStorageMode) async -> EnvironmentStatus {
+        await Task.detached(priority: .utility) {
+            self.inspectStatusSynchronously(for: mode)
+        }.value
+    }
+
+    private func inspectStatusSynchronously(for mode: SDKStorageMode) -> EnvironmentStatus {
         var hasJava = false
         var javaMajor: Int? = nil
         var isJavaTooLow = false
@@ -226,7 +263,7 @@ final class EnvironmentManager: @unchecked Sendable {
                 isJavaTooLow = true
             }
         } else if mode != .isolated {
-            if let best = selectBestHostJDK() {
+            if let best = refreshHostJDKCache() {
                 if best.major >= 17 {
                     hasJava = true
                     javaMajor = best.major

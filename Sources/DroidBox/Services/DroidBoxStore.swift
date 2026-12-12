@@ -81,10 +81,7 @@ final class DroidBoxStore {
         self.runner = runner
         loadSavedPreferences()
         seedSystemImagesCatalog()
-        refreshAll()
-        if !envStatus.isReady {
-            showOnboardingSheet = true
-        }
+        refreshAll(initial: true)
         if startPolling {
             startStatusPolling()
         }
@@ -307,12 +304,18 @@ final class DroidBoxStore {
         return msg
     }
 
-    func refreshAll(userInitiated: Bool = false) {
+    func refreshAll(userInitiated: Bool = false, initial: Bool = false) {
         try? envManager.ensureBaseDirectories(for: storageMode)
-        envStatus = envManager.inspectStatus(for: storageMode)
         refreshLaunchAtLoginStatus()
         refreshInstalledImages()
+        let mode = storageMode
         Task {
+            let inspectedStatus = await envManager.inspectStatus(for: mode)
+            guard storageMode == mode else { return }
+            envStatus = inspectedStatus
+            if initial && !envStatus.isReady {
+                showOnboardingSheet = true
+            }
             await refreshJDKLTSVersions()
             await refreshAVDs()
             await refreshSystemImagesFromCLI()
@@ -492,16 +495,17 @@ final class DroidBoxStore {
 
     func refreshAVDs() async {
         let avdNames = await fetchAVDNames()
-        let runningMap = await fetchRunningEmulatorMap()
+        let runningSnapshot = await fetchRunningEmulatorMap()
 
         var updated: [AVDDevice] = []
+        var updatedLaunchErrors = avdLaunchErrors
         let avdBaseURL = envManager.avdURL(for: storageMode)
         for name in avdNames {
             let meta = readAVDMetadata(name: name)
             var state: AVDRunState = .stopped
-            if let serial = runningMap[name] {
+            if let serial = runningSnapshot.runningSerials[name] {
                 state = .running(serial: serial)
-                avdLaunchErrors.removeValue(forKey: name)
+                updatedLaunchErrors.removeValue(forKey: name)
             } else if let existing = avds.first(where: { $0.name == name }),
                       case .starting = existing.state,
                       launchedProcesses[name]?.isRunning == true {
@@ -521,7 +525,28 @@ final class DroidBoxStore {
                 diskSizeBytes: diskBytes
             ))
         }
-        avds = updated
+
+        commitRefreshSnapshot(
+            avds: updated,
+            physicalDevices: runningSnapshot.physicalDevices,
+            avdLaunchErrors: updatedLaunchErrors
+        )
+    }
+
+    private func commitRefreshSnapshot(
+        avds updatedAVDs: [AVDDevice],
+        physicalDevices updatedPhysicalDevices: [PhysicalDevice],
+        avdLaunchErrors updatedLaunchErrors: [String: String]
+    ) {
+        if avds != updatedAVDs {
+            avds = updatedAVDs
+        }
+        if physicalDevices != updatedPhysicalDevices {
+            physicalDevices = updatedPhysicalDevices
+        }
+        if avdLaunchErrors != updatedLaunchErrors {
+            avdLaunchErrors = updatedLaunchErrors
+        }
     }
 
     private func fetchAVDNames() async -> [String] {
@@ -612,19 +637,17 @@ final class DroidBoxStore {
         return (hwDevice, apiDisplay, arch, isTablet)
     }
 
-    private func fetchRunningEmulatorMap() async -> [String: String] {
+    private func fetchRunningEmulatorMap() async -> (runningSerials: [String: String], physicalDevices: [PhysicalDevice]) {
         guard let adbPath = envManager.adbPath(for: storageMode) else {
-            physicalDevices = []
-            return [:]
+            return ([:], [])
         }
         let env = envManager.buildEnvironment(for: storageMode)
         guard let res = try? await runner.run(executablePath: adbPath, arguments: ["devices", "-l"], environment: env),
               res.exitCode == 0 else {
-            physicalDevices = []
-            return [:]
+            return ([:], [])
         }
 
-        physicalDevices = Self.parsePhysicalDevices(from: res.stdout)
+        let physicalDevices = Self.parsePhysicalDevices(from: res.stdout)
 
         var serials: [String] = []
         for line in res.stdout.components(separatedBy: .newlines) {
@@ -652,7 +675,7 @@ final class DroidBoxStore {
                 }
             }
         }
-        return map
+        return (map, physicalDevices)
     }
 
     private func startStatusPolling() {
