@@ -2,12 +2,44 @@ import SwiftUI
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var store: DroidBoxStore?
+    weak var store: DroidBoxStore? {
+        didSet { flushPendingURLs() }
+    }
+    private var pendingURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
         store?.applyNSAppearance()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let store else {
+            pendingURLs.append(contentsOf: urls)
+            return
+        }
+        handle(urls: urls, with: store)
+    }
+
+    private func flushPendingURLs() {
+        guard let store, !pendingURLs.isEmpty else { return }
+        let urls = pendingURLs
+        pendingURLs.removeAll()
+        handle(urls: urls, with: store)
+    }
+
+    private func handle(urls: [URL], with store: DroidBoxStore) {
+        for url in urls {
+            if url.isFileURL && url.pathExtension.lowercased() == "droidbox" {
+                Task { @MainActor in
+                    store.prepareImportBundle(from: url)
+                }
+            } else {
+                Task { @MainActor in
+                    await store.handleIncomingURL(url)
+                }
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -28,13 +60,6 @@ struct DroidBoxApp: App {
                     appDelegate.store = store
                     DispatchQueue.main.async {
                         store.applyNSAppearance()
-                    }
-                }
-                .onOpenURL { url in
-                    if url.isFileURL && url.pathExtension.lowercased() == "droidbox" {
-                        store.prepareImportBundle(from: url)
-                    } else {
-                        Task { await store.handleIncomingURL(url) }
                     }
                 }
         }
