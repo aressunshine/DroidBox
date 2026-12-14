@@ -40,16 +40,18 @@ struct ContentView: View {
                 Button {
                     store.showCommandPalette = true
                 } label: {
-                    Label(L10n.pick("命令面板", "Commands", language: store.appLanguage), systemImage: "command")
+                    Image(systemName: "command")
                 }
+                .accessibilityLabel(L10n.pick("命令面板", "Commands", language: store.appLanguage))
                 .keyboardShortcut("k", modifiers: .command)
                 .help(L10n.pick("打开全局命令面板 (⌘K)", "Open Command Palette (⌘K)", language: store.appLanguage))
 
                 Button {
                     store.refreshAll(userInitiated: true)
                 } label: {
-                    Label(L10n.pick("刷新", "Refresh", language: store.appLanguage), systemImage: "arrow.clockwise")
+                    Image(systemName: "arrow.clockwise")
                 }
+                .accessibilityLabel(L10n.pick("刷新", "Refresh", language: store.appLanguage))
                 .help(L10n.pick("刷新设备与环境状态", "Refresh devices & environment", language: store.appLanguage))
 
                 Button {
@@ -57,15 +59,18 @@ struct ContentView: View {
                         store.showConsoleDrawer.toggle()
                     }
                 } label: {
-                    Label(L10n.pick("日志", "Logs", language: store.appLanguage), systemImage: "terminal")
+                    Image(systemName: "terminal")
                 }
+                .accessibilityLabel(L10n.pick("日志", "Logs", language: store.appLanguage))
                 .help(L10n.pick("展开/收起后台 CLI 日志", "Toggle CLI console", language: store.appLanguage))
 
                 Button {
                     store.showNewAVDSheet = true
                 } label: {
-                    Label(L10n.pick("新建模拟器", "New Emulator", language: store.appLanguage), systemImage: "plus")
+                    Image(systemName: "plus")
                 }
+                .accessibilityLabel(L10n.pick("新建模拟器", "New Emulator", language: store.appLanguage))
+                .help(L10n.pick("新建模拟器", "New Emulator", language: store.appLanguage))
                 .buttonStyle(.borderedProminent)
                 .disabled(!store.envStatus.isReady)
             }
