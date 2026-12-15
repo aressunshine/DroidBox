@@ -997,4 +997,22 @@ final class DroidBoxStoreMockTests: XCTestCase {
         let emptySnap = AppPerformanceSnapshot(memoryMB: 50, cpuPercent: 1.0, totalFrames: 0, jankyFrames: 0)
         XCTAssertEqual(emptySnap.jankPercent, 0.0, accuracy: 0.001)
     }
+
+    func testParseScrcpyReleaseAssetURL() throws {
+        let json = """
+        {
+          "assets": [
+            { "name": "scrcpy-win64-v3.1.zip", "browser_download_url": "https://example.com/win64.zip" },
+            { "name": "scrcpy-macos-aarch64-v3.1.tar.gz", "browser_download_url": "https://example.com/macos-arm64.tar.gz" },
+            { "name": "scrcpy-macos-x86_64-v3.1.tar.gz", "browser_download_url": "https://example.com/macos-x86_64.tar.gz" }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let armURL = EnvironmentManager.parseScrcpyReleaseAssetURL(from: json, isArm64: true)
+        XCTAssertEqual(armURL?.absoluteString, "https://example.com/macos-arm64.tar.gz")
+
+        let x86URL = EnvironmentManager.parseScrcpyReleaseAssetURL(from: json, isArm64: false)
+        XCTAssertEqual(x86URL?.absoluteString, "https://example.com/macos-x86_64.tar.gz")
+    }
 }

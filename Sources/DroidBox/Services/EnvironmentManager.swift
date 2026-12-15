@@ -5,6 +5,7 @@ final class EnvironmentManager: @unchecked Sendable {
     let isolatedSDKURL: URL
     let isolatedAVDURL: URL
     let isolatedJDKURL: URL
+    let isolatedScrcpyURL: URL
     let standardSDKURL: URL
     let standardAVDURL: URL
 
@@ -21,6 +22,7 @@ final class EnvironmentManager: @unchecked Sendable {
         self.isolatedSDKURL = appSupportRoot.appendingPathComponent("sdk", isDirectory: true)
         self.isolatedAVDURL = appSupportRoot.appendingPathComponent(".android/avd", isDirectory: true)
         self.isolatedJDKURL = appSupportRoot.appendingPathComponent("jdk", isDirectory: true)
+        self.isolatedScrcpyURL = appSupportRoot.appendingPathComponent("tools/scrcpy", isDirectory: true)
 
         let home = fm.homeDirectoryForCurrentUser
         self.standardSDKURL = home.appendingPathComponent("Library/Android/sdk", isDirectory: true)
@@ -242,6 +244,9 @@ final class EnvironmentManager: @unchecked Sendable {
         }
 
         env["PATH"] = pathComponents.joined(separator: ":")
+        if let adb = adbPath(for: mode) {
+            env["ADB"] = adb
+        }
         return env
     }
 
@@ -482,5 +487,118 @@ final class EnvironmentManager: @unchecked Sendable {
                 NSLocalizedDescriptionKey: "解压 JDK \(majorVersion) 失败: \(tarResult.combinedOutput)"
             ])
         }
+    }
+
+    // MARK: - Managed scrcpy
+
+    func isolatedScrcpyExecutablePath() -> String? {
+        let fm = FileManager.default
+        let direct = isolatedScrcpyURL.appendingPathComponent("scrcpy").path
+        if fm.isExecutableFile(atPath: direct) {
+            return direct
+        }
+        return nil
+    }
+
+    func scrcpyServerPath(nextTo executablePath: String) -> String? {
+        let dir = URL(fileURLWithPath: executablePath).deletingLastPathComponent()
+        let server = dir.appendingPathComponent("scrcpy-server").path
+        return FileManager.default.fileExists(atPath: server) ? server : nil
+    }
+
+    private struct GitHubReleasePayload: Decodable {
+        struct Asset: Decodable {
+            let name: String
+            let browser_download_url: String
+        }
+        let assets: [Asset]
+    }
+
+    static func parseScrcpyReleaseAssetURL(from data: Data, isArm64: Bool) -> URL? {
+        guard let payload = try? JSONDecoder().decode(GitHubReleasePayload.self, from: data) else {
+            return nil
+        }
+        let archToken = isArm64 ? "macos-aarch64" : "macos-x86_64"
+        if let exact = payload.assets.first(where: {
+            $0.name.lowercased().contains(archToken) && $0.name.hasSuffix(".tar.gz")
+        }) {
+            return URL(string: exact.browser_download_url)
+        }
+        if let fallback = payload.assets.first(where: {
+            $0.name.lowercased().contains("macos") && $0.name.hasSuffix(".tar.gz")
+        }) {
+            return URL(string: fallback.browser_download_url)
+        }
+        return nil
+    }
+
+    func downloadAndInstallScrcpy(
+        runner: any CLIRunning,
+        onStatus: @Sendable (String) -> Void
+    ) async throws {
+        if isolatedScrcpyExecutablePath() != nil {
+            return
+        }
+
+        let fm = FileManager.default
+        onStatus("正在查询最新版 scrcpy...")
+        var req = URLRequest(url: URL(string: "https://api.github.com/repos/Genymobile/scrcpy/releases/latest")!)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("DroidBox", forHTTPHeaderField: "User-Agent")
+
+        let (data, _) = try await URLSession.shared.data(for: req)
+        #if arch(arm64)
+        let isArm64 = true
+        #else
+        let isArm64 = false
+        #endif
+
+        guard let assetURL = Self.parseScrcpyReleaseAssetURL(from: data, isArm64: isArm64) else {
+            throw NSError(domain: "DroidBox", code: -1, userInfo: [
+                NSLocalizedDescriptionKey: "未找到适配当前架构的 scrcpy macOS 安装包"
+            ])
+        }
+
+        onStatus("正在下载 \(assetURL.lastPathComponent)...")
+        let (tempTarGz, _) = try await URLSession.shared.download(from: assetURL)
+
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("droidbox-scrcpy-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+
+        onStatus("正在解压 scrcpy...")
+        let tarResult = try await runner.run(
+            executablePath: "/usr/bin/tar",
+            arguments: ["-xzf", tempTarGz.path, "-C", stagingDir.path],
+            environment: [:]
+        )
+        if tarResult.exitCode != 0 {
+            throw NSError(domain: "DroidBox", code: Int(tarResult.exitCode), userInfo: [
+                NSLocalizedDescriptionKey: "解压 scrcpy 失败: \(tarResult.combinedOutput)"
+            ])
+        }
+
+        // Locate extracted folder containing the `scrcpy` binary
+        let contents = (try? fm.contentsOfDirectory(at: stagingDir, includingPropertiesForKeys: nil)) ?? []
+        let sourceDir: URL? = contents.first(where: {
+            fm.fileExists(atPath: $0.appendingPathComponent("scrcpy").path)
+        }) ?? (fm.fileExists(atPath: stagingDir.appendingPathComponent("scrcpy").path) ? stagingDir : nil)
+
+        guard let sourceDir else {
+            throw NSError(domain: "DroidBox", code: -1, userInfo: [
+                NSLocalizedDescriptionKey: "解压目录中未找到 scrcpy 可执行文件"
+            ])
+        }
+
+        try fm.createDirectory(at: isolatedScrcpyURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: isolatedScrcpyURL.path) {
+            try fm.removeItem(at: isolatedScrcpyURL)
+        }
+        try fm.moveItem(at: sourceDir, to: isolatedScrcpyURL)
+        _ = try? await runner.run(
+            executablePath: "/usr/bin/xattr",
+            arguments: ["-dr", "com.apple.quarantine", isolatedScrcpyURL.path],
+            environment: [:]
+        )
     }
 }

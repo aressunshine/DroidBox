@@ -795,7 +795,14 @@ extension DroidBoxStore {
         scrcpyPath() != nil
     }
 
+    func isMirroring(_ target: ADBTarget) -> Bool {
+        activeScrcpySerials.contains(target.serial)
+    }
+
     nonisolated func scrcpyPath() -> String? {
+        if let managed = envManager.isolatedScrcpyExecutablePath() {
+            return managed
+        }
         let fm = FileManager.default
         let candidates = [
             "/opt/homebrew/bin/scrcpy",
@@ -816,17 +823,71 @@ extension DroidBoxStore {
         return nil
     }
 
+    func installManagedScrcpy() async -> Bool {
+        guard !isInstallingScrcpy else { return false }
+        isInstallingScrcpy = true
+        defer { isInstallingScrcpy = false }
+
+        do {
+            try await envManager.downloadAndInstallScrcpy(runner: runner) { [weak self] msg in
+                Task { @MainActor in
+                    self?.appendLog(msg)
+                    self?.showToast(msg)
+                }
+            }
+            appendLog("$ scrcpy 已安装到 \(envManager.isolatedScrcpyURL.path)")
+            showToast(L10n.pick("scrcpy 准备就绪", "scrcpy is ready"))
+            return true
+        } catch {
+            appendLog("错误: \(error.localizedDescription)")
+            showToast(L10n.pick("下载 scrcpy 失败: \(error.localizedDescription)", "Failed to install scrcpy: \(error.localizedDescription)"))
+            return false
+        }
+    }
+
+    func stopMirroring(_ target: ADBTarget) {
+        if let proc = scrcpyProcesses[target.serial], proc.isRunning {
+            proc.terminate()
+        }
+        scrcpyProcesses.removeValue(forKey: target.serial)
+        activeScrcpySerials.remove(target.serial)
+        showToast(L10n.pick("已停止投屏: \(target.displayName)", "Stopped mirroring: \(target.displayName)"))
+    }
+
     func mirrorDeviceWithScrcpy(_ target: ADBTarget) {
-        guard let scrcpy = scrcpyPath() else {
-            showToast(L10n.pick("未检测到 scrcpy，请先执行 brew install scrcpy", "scrcpy not found. Install via: brew install scrcpy"))
+        if isMirroring(target) {
+            stopMirroring(target)
             return
         }
-        let env = envManager.buildEnvironment(for: storageMode)
-        let args = ["-s", target.serial, "--window-title", target.displayName]
+        if let scrcpy = scrcpyPath() {
+            launchScrcpy(executablePath: scrcpy, for: target)
+        } else {
+            Task {
+                if await installManagedScrcpy(), let scrcpy = scrcpyPath() {
+                    launchScrcpy(executablePath: scrcpy, for: target)
+                }
+            }
+        }
+    }
+
+    private func launchScrcpy(executablePath scrcpy: String, for target: ADBTarget) {
+        var env = envManager.buildEnvironment(for: storageMode)
+        if let serverPath = envManager.scrcpyServerPath(nextTo: scrcpy) {
+            env["SCRCPY_SERVER_PATH"] = serverPath
+        }
+        let args = ["-s", target.serial, "--window-title", target.displayName, "--stay-awake"]
         appendLog("$ scrcpy \(args.joined(separator: " "))")
         do {
-            _ = try runner.launchDetached(executablePath: scrcpy, arguments: args, environment: env) { [weak self] line in
+            let proc = try runner.launchDetached(executablePath: scrcpy, arguments: args, environment: env) { [weak self] line in
                 Task { @MainActor in self?.appendLog(line) }
+            }
+            scrcpyProcesses[target.serial] = proc
+            activeScrcpySerials.insert(target.serial)
+            proc.terminationHandler = { [weak self] _ in
+                Task { @MainActor in
+                    self?.scrcpyProcesses.removeValue(forKey: target.serial)
+                    self?.activeScrcpySerials.remove(target.serial)
+                }
             }
             showToast(L10n.pick("已启动 scrcpy 投屏: \(target.displayName)", "Launched scrcpy: \(target.displayName)"))
         } catch {

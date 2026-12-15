@@ -60,6 +60,8 @@ final class DroidBoxStore {
     var isImportingBundle: Bool = false
     var recordingAVDNames: Set<String> = []
     var recordingSerials: Set<String> = []
+    var activeScrcpySerials: Set<String> = []
+    var isInstallingScrcpy: Bool = false
     var avdLaunchErrors: [String: String] = [:]
 
     let envManager = EnvironmentManager()
@@ -67,6 +69,7 @@ final class DroidBoxStore {
     var launchedProcesses: [String: Process] = [:]
     var imageInstallTasks: [String: Task<Void, Never>] = [:]
     var screenRecordProcesses: [String: (process: Process, remotePath: String, serial: String, localURL: URL)] = [:]
+    var scrcpyProcesses: [String: Process] = [:]
     var pollTask: Task<Void, Never>?
 
     var hostArch: String { envManager.hostArch }
@@ -322,6 +325,11 @@ final class DroidBoxStore {
     func terminateManagedProcessesIfNeeded() {
         pollTask?.cancel()
         pollTask = nil
+        for (_, proc) in scrcpyProcesses where proc.isRunning {
+            proc.terminate()
+        }
+        scrcpyProcesses.removeAll()
+        activeScrcpySerials.removeAll()
         guard !keepEmulatorsAliveOnQuit else { return }
         for (_, proc) in launchedProcesses where proc.isRunning {
             proc.terminate()

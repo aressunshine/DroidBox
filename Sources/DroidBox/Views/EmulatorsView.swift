@@ -533,13 +533,22 @@ struct EmulatorsView: View {
                 Spacer()
 
                 HStack(spacing: 8) {
-                    Button(L10n.pick("投屏", "Mirror", language: store.appLanguage)) {
+                    let isMirroring = store.isMirroring(target)
+                    Button(
+                        store.isInstallingScrcpy
+                            ? L10n.pick("准备投屏...", "Installing...", language: store.appLanguage)
+                            : (isMirroring
+                               ? L10n.pick("停止投屏", "Stop Mirror", language: store.appLanguage)
+                               : L10n.pick("投屏", "Mirror", language: store.appLanguage))
+                    ) {
                         store.mirrorDeviceWithScrcpy(target)
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(isMirroring ? .orange : nil)
+                    .disabled(store.isInstallingScrcpy)
                     .help(store.hasScrcpy
                           ? L10n.pick("使用 scrcpy 投屏到 Mac", "Mirror screen via scrcpy", language: store.appLanguage)
-                          : L10n.pick("需安装 scrcpy (brew install scrcpy)", "Requires scrcpy (brew install scrcpy)", language: store.appLanguage))
+                          : L10n.pick("首次点击将自动下载托管版 scrcpy 并投屏", "Automatically downloads managed scrcpy on first click", language: store.appLanguage))
 
                     Button(L10n.pick("安装 APK", "Install APK", language: store.appLanguage)) {
                         let panel = NSOpenPanel()
