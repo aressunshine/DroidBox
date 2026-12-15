@@ -507,8 +507,16 @@ struct SettingsView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "droidbox") ?? .json]
         panel.nameFieldStringValue = "DroidBox_Team_Config.droidbox"
+        let sanitizeCheckbox = NSButton(
+            checkboxWithTitle: L10n.pick("导出时自动脱敏（移除代理、DNS 与 URL Token）", "Sanitize sensitive data (proxy, DNS, URL tokens)", language: store.appLanguage),
+            target: nil,
+            action: nil
+        )
+        sanitizeCheckbox.state = .on
+        sanitizeCheckbox.sizeToFit()
+        panel.accessoryView = sanitizeCheckbox
         if panel.runModal() == .OK, let url = panel.url {
-            store.exportDroidBoxBundle(to: url)
+            store.exportDroidBoxBundle(to: url, sanitized: sanitizeCheckbox.state == .on)
         }
     }
 

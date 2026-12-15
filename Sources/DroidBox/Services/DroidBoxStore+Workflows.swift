@@ -136,6 +136,28 @@ extension DroidBoxStore {
                 }
             case .takeScreenshot:
                 await takeScreenshot(of: target)
+            case .waitSeconds:
+                let sec = max(0.1, min(60.0, Double(step.value.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1.0))
+                try? await Task.sleep(for: .seconds(sec))
+            case .shellCommand:
+                let cmd = step.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cmd.isEmpty {
+                    _ = await runADB(serial: target.serial, arguments: ["shell", cmd])
+                }
+            case .grantPermission:
+                let parts = step.value.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+                if parts.count >= 2 {
+                    _ = await runADB(serial: target.serial, arguments: ["shell", "pm", "grant", parts[0], parts[1]])
+                }
+            case .tapCoordinates:
+                let nums = step.value.split(whereSeparator: { !$0.isNumber && $0 != "." }).compactMap { Double($0) }
+                if nums.count >= 2 {
+                    _ = await runADB(serial: target.serial, arguments: ["shell", "input", "tap", "\(Int(nums[0]))", "\(Int(nums[1]))"])
+                }
+            case .inputText:
+                if !step.value.isEmpty {
+                    await sendText(step.value, to: target)
+                }
             }
         }
         showToast(L10n.pick("已完成流水线「\(workflow.name)」", "Completed workflow \"\(workflow.name)\"", language: appLanguage))
@@ -275,30 +297,82 @@ extension DroidBoxStore {
     }
 
 
-    func buildDroidBoxBundle(name: String = "DroidBox Team Bundle") -> DroidBoxBundle {
+    nonisolated static func sanitizeDeepLink(_ rawURL: String) -> String {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              var components = URLComponents(string: trimmed),
+              let items = components.queryItems, !items.isEmpty else {
+            return rawURL
+        }
+        let sensitiveKeys: Set<String> = [
+            "token", "access_token", "auth", "authorization",
+            "key", "api_key", "apikey", "secret", "password",
+            "pwd", "session", "sessionid", "ticket", "code"
+        ]
+        components.queryItems = items.map { item in
+            let lower = item.name.lowercased()
+            if sensitiveKeys.contains(lower) || lower.contains("token") || lower.contains("secret") {
+                return URLQueryItem(name: item.name, value: "<REDACTED>")
+            }
+            return item
+        }
+        return components.string ?? rawURL
+    }
+
+    func buildDroidBoxBundle(name: String = "DroidBox Team Bundle", sanitized: Bool = false) -> DroidBoxBundle {
         let templates: [AVDTemplate] = avds.map { avd in
             let rawSysDir = readINIValue("image.sysdir.1", for: avd.name) ?? ""
             let trimmedSysDir = rawSysDir.hasSuffix("/") ? String(rawSysDir.dropLast()) : rawSysDir
             let profileId = readINIValue("hw.device.name", for: avd.name) ?? "medium_phone"
+            var launchCfg = loadLaunchConfig(for: avd.name)
+            if sanitized {
+                launchCfg.httpProxy = ""
+                launchCfg.dnsServer = ""
+            }
             return AVDTemplate(
                 name: avd.name,
                 profileId: profileId,
                 systemImagePath: trimmedSysDir,
                 hardwareConfig: loadAVDConfig(for: avd.name),
-                launchConfig: loadLaunchConfig(for: avd.name)
+                launchConfig: launchCfg
             )
         }
+        let presets = loadScenePresets().map { preset in
+            guard sanitized else { return preset }
+            var copy = preset
+            copy.httpProxy = ""
+            return copy
+        }
+        let workflows = loadAutomationWorkflows().map { wf in
+            guard sanitized else { return wf }
+            var copy = wf
+            copy.steps = copy.steps.map { step in
+                var s = step
+                switch s.kind {
+                case .setProxy:
+                    s.value = ""
+                case .openDeepLink:
+                    s.value = Self.sanitizeDeepLink(s.value)
+                default:
+                    break
+                }
+                return s
+            }
+            return copy
+        }
         return DroidBoxBundle(
+            schemaVersion: 2,
             bundleName: name,
             exportedAt: Date(),
             avds: templates,
-            scenePresets: loadScenePresets()
+            scenePresets: presets,
+            workflows: workflows
         )
     }
 
-    func exportDroidBoxBundle(to url: URL) {
+    func exportDroidBoxBundle(to url: URL, sanitized: Bool = true) {
         let bundleName = url.deletingPathExtension().lastPathComponent
-        let bundle = buildDroidBoxBundle(name: bundleName.isEmpty ? "DroidBox Bundle" : bundleName)
+        let bundle = buildDroidBoxBundle(name: bundleName.isEmpty ? "DroidBox Bundle" : bundleName, sanitized: sanitized)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -306,7 +380,7 @@ extension DroidBoxStore {
         do {
             let data = try encoder.encode(bundle)
             try data.write(to: url, options: .atomic)
-            appendLog("$ 导出配置包: \(url.path) (\(bundle.avds.count) AVDs, \(bundle.scenePresets.count) presets)")
+            appendLog("$ 导出配置包: \(url.path) (\(bundle.avds.count) AVDs, \(bundle.scenePresets.count) presets, sanitized=\(sanitized))")
             showToast(L10n.pick("已导出配置包: \(url.lastPathComponent)", "Exported bundle: \(url.lastPathComponent)", language: appLanguage))
         } catch {
             showToast(L10n.pick("导出配置包失败: \(error.localizedDescription)", "Failed to export bundle: \(error.localizedDescription)", language: appLanguage))
@@ -344,6 +418,19 @@ extension DroidBoxStore {
             }
         }
         saveScenePresets(mergedPresets)
+
+        // 1.5 Merge automation workflows if present
+        if let incomingWorkflows = bundle.workflows, !incomingWorkflows.isEmpty {
+            var mergedWorkflows = loadAutomationWorkflows()
+            for wf in incomingWorkflows {
+                if let idx = mergedWorkflows.firstIndex(where: { $0.name == wf.name }) {
+                    mergedWorkflows[idx] = wf
+                } else {
+                    mergedWorkflows.append(wf)
+                }
+            }
+            saveAutomationWorkflows(mergedWorkflows)
+        }
 
         // 2. Import AVD templates
         var createdCount = 0

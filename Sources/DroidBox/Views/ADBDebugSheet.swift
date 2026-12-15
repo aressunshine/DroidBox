@@ -10,6 +10,7 @@ struct ADBDebugSheet: View {
 
     enum DebugTab: String, CaseIterable, Identifiable {
         case tools = "快捷工具"
+        case inspector = "布局检查"
         case simulation = "状态模拟"
         case workflows = "预设与流水线"
         case files = "文件浏览"
@@ -21,6 +22,7 @@ struct ADBDebugSheet: View {
         var localizedTitle: String {
             switch self {
             case .tools: return L10n.pick("快捷工具", "Tools")
+            case .inspector: return L10n.pick("布局检查", "Inspector")
             case .simulation: return L10n.pick("状态模拟", "Simulate")
             case .workflows: return L10n.pick("预设与流水线", "Workflows")
             case .files: return L10n.pick("文件浏览", "Files")
@@ -33,6 +35,7 @@ struct ADBDebugSheet: View {
         var systemImage: String {
             switch self {
             case .tools: return "wrench.and.screwdriver"
+            case .inspector: return "viewfinder"
             case .simulation: return "slider.horizontal.3"
             case .workflows: return "flowchart"
             case .files: return "folder"
@@ -69,6 +72,9 @@ struct ADBDebugSheet: View {
     @State var wfAPKPath: String = ""
     @State var wfDeepLink: String = ""
     @State var wfTakeScreenshot: Bool = true
+    @State var wfSelectedStepKind: AutomationStepKind = .clearData
+    @State var wfStepValue: String = ""
+    @State var wfDraftSteps: [AutomationWorkflowStep] = []
 
     // File browser state
     @State var currentRemotePath: String = "/sdcard"
@@ -152,6 +158,8 @@ struct ADBDebugSheet: View {
                     switch selectedTab {
                     case .tools:
                         toolsTab
+                    case .inspector:
+                        InspectorDebugView(store: store, target: target)
                     case .simulation:
                         simulationTab
                     case .workflows:

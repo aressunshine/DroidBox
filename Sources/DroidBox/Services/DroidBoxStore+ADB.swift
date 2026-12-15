@@ -1024,4 +1024,45 @@ extension DroidBoxStore {
         }
     }
 
+    // MARK: - UI Hierarchy Inspector
+
+    func captureUIInspectorSnapshot(for target: ADBTarget) async -> (image: NSImage?, nodes: [UIHierarchyNode], error: String?) {
+        let remoteShot = "/sdcard/.droidbox_inspect.png"
+        let remoteXML = "/sdcard/.droidbox_window_dump.xml"
+        let localShot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("droidbox-inspect-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: localShot) }
+
+        _ = await runADB(serial: target.serial, arguments: ["shell", "screencap", "-p", remoteShot], logCommand: false)
+        _ = await runADB(serial: target.serial, arguments: ["pull", remoteShot, localShot.path], logCommand: false)
+        let image = NSImage(contentsOf: localShot)
+
+        let dumpRes = await runADB(
+            serial: target.serial,
+            arguments: ["shell", "uiautomator", "dump", remoteXML],
+            logCommand: false
+        )
+        guard dumpRes?.exitCode == 0 else {
+            return (image, [], dumpRes?.combinedOutput ?? "uiautomator dump 失败")
+        }
+
+        let catRes = await runADB(
+            serial: target.serial,
+            arguments: ["shell", "cat", remoteXML],
+            logCommand: false
+        )
+        _ = await runADB(serial: target.serial, arguments: ["shell", "rm", "-f", remoteShot, remoteXML], logCommand: false)
+
+        guard let xml = catRes?.stdout, xml.contains("<hierarchy") else {
+            return (image, [], "未获取到有效的 UI 布局 XML")
+        }
+        let nodes = UIHierarchyNode.parseUIHierarchy(from: xml)
+        return (image, nodes, nil)
+    }
+
+    func tapScreen(at point: CGPoint, on target: ADBTarget) async {
+        let x = Int(point.x.rounded())
+        let y = Int(point.y.rounded())
+        _ = await runADB(serial: target.serial, arguments: ["shell", "input", "tap", "\(x)", "\(y)"])
+    }
 }

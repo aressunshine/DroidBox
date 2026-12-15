@@ -77,47 +77,110 @@ extension ADBDebugSheet {
                         HStack(spacing: 8) {
                             TextField(L10n.pick("流水线名称（如 回归准备）", "Workflow name", language: store.appLanguage), text: $newWorkflowName)
                                 .textFieldStyle(.roundedBorder)
-                            TextField(L10n.pick("清数据包名（可选）", "Clear pkg (optional)", language: store.appLanguage), text: $wfClearPackage)
-                                .textFieldStyle(.roundedBorder)
-                            TextField(L10n.pick("Deep Link（可选）", "Deep Link (optional)", language: store.appLanguage), text: $wfDeepLink)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        HStack(spacing: 8) {
-                            TextField(L10n.pick("APK 路径（可选）", "APK path (optional)", language: store.appLanguage), text: $wfAPKPath)
-                                .textFieldStyle(.roundedBorder)
-                            Toggle(L10n.pick("末尾截屏", "Screenshot", language: store.appLanguage), isOn: $wfTakeScreenshot)
+
+                            Button(L10n.pick("填入常用模板", "Load Template", language: store.appLanguage)) {
+                                if newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    newWorkflowName = L10n.pick("回归准备", "Regression Setup", language: store.appLanguage)
+                                }
+                                wfDraftSteps = [
+                                    AutomationWorkflowStep(kind: .clearData, value: wfClearPackage.isEmpty ? "com.example.app" : wfClearPackage),
+                                    AutomationWorkflowStep(kind: .setDarkMode, value: darkModeEnabled ? "true" : "false"),
+                                    AutomationWorkflowStep(kind: .waitSeconds, value: "2"),
+                                    AutomationWorkflowStep(kind: .takeScreenshot)
+                                ]
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
                             Button(L10n.pick("保存流水线", "Save Workflow", language: store.appLanguage)) {
                                 let name = newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !name.isEmpty else { return }
-                                var steps: [AutomationWorkflowStep] = []
-                                if !wfClearPackage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    steps.append(AutomationWorkflowStep(kind: .clearData, value: wfClearPackage))
-                                }
-                                if !wfAPKPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    steps.append(AutomationWorkflowStep(kind: .installAPK, value: wfAPKPath))
-                                }
-                                steps.append(AutomationWorkflowStep(kind: .setDarkMode, value: darkModeEnabled ? "true" : "false"))
-                                if !dynamicProxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    steps.append(AutomationWorkflowStep(kind: .setProxy, value: dynamicProxy))
-                                }
-                                if !wfDeepLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    steps.append(AutomationWorkflowStep(kind: .openDeepLink, value: wfDeepLink))
-                                }
-                                if wfTakeScreenshot {
-                                    steps.append(AutomationWorkflowStep(kind: .takeScreenshot))
-                                }
-                                let wf = AutomationWorkflow(name: name, steps: steps)
+                                guard !name.isEmpty, !wfDraftSteps.isEmpty else { return }
+                                let wf = AutomationWorkflow(name: name, steps: wfDraftSteps)
                                 workflows.append(wf)
                                 store.saveAutomationWorkflows(workflows)
                                 newWorkflowName = ""
+                                wfDraftSteps.removeAll()
                                 store.showToast(L10n.pick("已保存流水线「\(name)」", "Saved workflow \"\(name)\"", language: store.appLanguage))
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
-                            .disabled(newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || wfDraftSteps.isEmpty)
+                        }
+
+                        HStack(spacing: 8) {
+                            Picker("", selection: $wfSelectedStepKind) {
+                                ForEach(AutomationStepKind.allCases) { kind in
+                                    Text(kind.displayName).tag(kind)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 150)
+
+                            TextField(wfSelectedStepKind.valuePlaceholder, text: $wfStepValue)
+                                .textFieldStyle(.roundedBorder)
+                                .disabled(!wfSelectedStepKind.requiresValue)
+
+                            Button(L10n.pick("+ 添加步骤", "+ Add Step", language: store.appLanguage)) {
+                                let val = wfSelectedStepKind.requiresValue ? wfStepValue.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                                if wfSelectedStepKind.requiresValue && val.isEmpty { return }
+                                wfDraftSteps.append(AutomationWorkflowStep(kind: wfSelectedStepKind, value: val))
+                                wfStepValue = ""
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(wfSelectedStepKind.requiresValue && wfStepValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+
+                        if !wfDraftSteps.isEmpty {
+                            VStack(spacing: 4) {
+                                ForEach(Array(wfDraftSteps.enumerated()), id: \.element.id) { idx, step in
+                                    HStack(spacing: 6) {
+                                        Text("\(idx + 1).")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                        Text(step.kind.displayName)
+                                            .font(.caption.weight(.medium))
+                                        if !step.value.isEmpty {
+                                            Text(step.value)
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                        Button {
+                                            guard idx > 0 else { return }
+                                            wfDraftSteps.swapAt(idx, idx - 1)
+                                        } label: {
+                                            Image(systemName: "arrow.up").font(.caption2)
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .disabled(idx == 0)
+
+                                        Button {
+                                            guard idx + 1 < wfDraftSteps.count else { return }
+                                            wfDraftSteps.swapAt(idx, idx + 1)
+                                        } label: {
+                                            Image(systemName: "arrow.down").font(.caption2)
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .disabled(idx + 1 == wfDraftSteps.count)
+
+                                        Button {
+                                            wfDraftSteps.remove(at: idx)
+                                        } label: {
+                                            Image(systemName: "trash").font(.caption2).foregroundStyle(.red)
+                                        }
+                                        .buttonStyle(.borderless)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
                         }
 
                         if !workflows.isEmpty {
+                            Divider()
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
                                     ForEach(workflows) { wf in

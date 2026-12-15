@@ -358,11 +358,12 @@ struct AVDTemplate: Codable, Equatable, Identifiable {
 
 struct DroidBoxBundle: Codable, Equatable, Identifiable {
     var id: String { "\(bundleName)-\(exportedAt.timeIntervalSince1970)" }
-    var schemaVersion: Int = 1
+    var schemaVersion: Int = 2
     var bundleName: String
     var exportedAt: Date = Date()
     var avds: [AVDTemplate]
     var scenePresets: [DebugScenePreset]
+    var workflows: [AutomationWorkflow]? = nil
 }
 
 enum AutomationStepKind: String, Codable, CaseIterable, Identifiable {
@@ -372,6 +373,11 @@ enum AutomationStepKind: String, Codable, CaseIterable, Identifiable {
     case setProxy
     case openDeepLink
     case takeScreenshot
+    case waitSeconds
+    case shellCommand
+    case grantPermission
+    case tapCoordinates
+    case inputText
 
     var id: String { rawValue }
 
@@ -383,7 +389,32 @@ enum AutomationStepKind: String, Codable, CaseIterable, Identifiable {
         case .setProxy: return L10n.pick("设置全局代理", "Set HTTP Proxy")
         case .openDeepLink: return L10n.pick("拉起 Deep Link", "Open Deep Link")
         case .takeScreenshot: return L10n.pick("截屏保存", "Take Screenshot")
+        case .waitSeconds: return L10n.pick("等待延时 (秒)", "Wait (Seconds)")
+        case .shellCommand: return L10n.pick("执行 Shell 命令", "Run Shell Command")
+        case .grantPermission: return L10n.pick("授予运行时权限", "Grant Permission")
+        case .tapCoordinates: return L10n.pick("模拟点击坐标", "Tap Coordinates")
+        case .inputText: return L10n.pick("输入文本", "Input Text")
         }
+    }
+
+    var valuePlaceholder: String {
+        switch self {
+        case .clearData: return "com.example.app"
+        case .installAPK: return "/path/to/app.apk"
+        case .setDarkMode: return "true / false"
+        case .setProxy: return "127.0.0.1:8888"
+        case .openDeepLink: return "myapp://home"
+        case .takeScreenshot: return L10n.pick("无需参数", "No value needed")
+        case .waitSeconds: return "2"
+        case .shellCommand: return "input keyevent 4"
+        case .grantPermission: return "com.example.app android.permission.CAMERA"
+        case .tapCoordinates: return "540,1200"
+        case .inputText: return "hello"
+        }
+    }
+
+    var requiresValue: Bool {
+        self != .takeScreenshot
     }
 }
 
@@ -489,5 +520,116 @@ struct LogcatEntry: Identifiable, Equatable {
             pid: "",
             message: rawLine
         )
+    }
+}
+
+struct UIHierarchyNode: Identifiable, Equatable {
+    let id: String
+    let index: Int
+    let text: String
+    let resourceId: String
+    let className: String
+    let packageName: String
+    let contentDesc: String
+    let bounds: CGRect
+    let rawBounds: String
+    let isClickable: Bool
+    let isEnabled: Bool
+    let isFocused: Bool
+    let depth: Int
+
+    var shortClassName: String {
+        className.split(separator: ".").last.map(String.init) ?? className
+    }
+
+    var displayTitle: String {
+        if !text.isEmpty {
+            return "\(shortClassName) · \"\(text)\""
+        }
+        if !resourceId.isEmpty {
+            let shortId = resourceId.split(separator: "/").last.map(String.init) ?? resourceId
+            return "\(shortClassName) · #\(shortId)"
+        }
+        if !contentDesc.isEmpty {
+            return "\(shortClassName) · [\(contentDesc)]"
+        }
+        return shortClassName
+    }
+
+    var centerPoint: CGPoint {
+        CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
+    static func parseBounds(_ raw: String) -> CGRect? {
+        // Parses Android uiautomator bounds format: "[x1,y1][x2,y2]"
+        let nums = raw.split(whereSeparator: { !$0.isNumber && $0 != "-" }).compactMap { Double($0) }
+        guard nums.count == 4 else { return nil }
+        let x1 = nums[0], y1 = nums[1], x2 = nums[2], y2 = nums[3]
+        guard x2 >= x1, y2 >= y1 else { return nil }
+        return CGRect(x: x1, y: y1, width: x2 - x1, height: y2 - y1)
+    }
+
+    static func parseUIHierarchy(from xmlString: String) -> [UIHierarchyNode] {
+        guard let data = xmlString.data(using: .utf8) else { return [] }
+        let delegate = UIHierarchyXMLParserDelegate()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.parse()
+        return delegate.nodes
+    }
+}
+
+private final class UIHierarchyXMLParserDelegate: NSObject, XMLParserDelegate {
+    var nodes: [UIHierarchyNode] = []
+    private var depth = 0
+    private var pathCounters: [Int] = []
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        guard elementName == "node" else { return }
+        while pathCounters.count <= depth {
+            pathCounters.append(0)
+        }
+        let currentIdx = pathCounters[depth]
+        pathCounters[depth] = currentIdx + 1
+        if pathCounters.count > depth + 1 {
+            pathCounters[(depth + 1)...].indices.forEach { pathCounters[$0] = 0 }
+        }
+
+        let rawBounds = attributeDict["bounds"] ?? ""
+        let rect = UIHierarchyNode.parseBounds(rawBounds) ?? .zero
+        let node = UIHierarchyNode(
+            id: "\(nodes.count)-\(depth)-\(currentIdx)",
+            index: Int(attributeDict["index"] ?? "0") ?? 0,
+            text: attributeDict["text"] ?? "",
+            resourceId: attributeDict["resource-id"] ?? "",
+            className: attributeDict["class"] ?? "",
+            packageName: attributeDict["package"] ?? "",
+            contentDesc: attributeDict["content-desc"] ?? "",
+            bounds: rect,
+            rawBounds: rawBounds,
+            isClickable: attributeDict["clickable"] == "true",
+            isEnabled: attributeDict["enabled"] == "true",
+            isFocused: attributeDict["focused"] == "true",
+            depth: depth
+        )
+        nodes.append(node)
+        depth += 1
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didEndElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?
+    ) {
+        if elementName == "node", depth > 0 {
+            depth -= 1
+        }
     }
 }

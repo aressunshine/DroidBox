@@ -1015,4 +1015,65 @@ final class DroidBoxStoreMockTests: XCTestCase {
         let x86URL = EnvironmentManager.parseScrcpyReleaseAssetURL(from: json, isArm64: false)
         XCTAssertEqual(x86URL?.absoluteString, "https://example.com/macos-x86_64.tar.gz")
     }
+
+    func testParseUIHierarchyXML() {
+        let xml = """
+        <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+        <hierarchy rotation="0">
+          <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.example.app" content-desc="" clickable="false" enabled="true" focused="false" bounds="[0,0][1080,2400]">
+            <node index="0" text="Sign In" resource-id="com.example.app:id/btn_login" class="android.widget.Button" package="com.example.app" content-desc="Login Button" clickable="true" enabled="true" focused="false" bounds="[100,500][980,640]" />
+          </node>
+        </hierarchy>
+        """
+        let nodes = UIHierarchyNode.parseUIHierarchy(from: xml)
+        XCTAssertEqual(nodes.count, 2)
+        XCTAssertEqual(nodes[0].depth, 0)
+        XCTAssertEqual(nodes[0].bounds, CGRect(x: 0, y: 0, width: 1080, height: 2400))
+
+        XCTAssertEqual(nodes[1].depth, 1)
+        XCTAssertEqual(nodes[1].text, "Sign In")
+        XCTAssertEqual(nodes[1].resourceId, "com.example.app:id/btn_login")
+        XCTAssertEqual(nodes[1].shortClassName, "Button")
+        XCTAssertEqual(nodes[1].contentDesc, "Login Button")
+        XCTAssertTrue(nodes[1].isClickable)
+        XCTAssertEqual(nodes[1].bounds, CGRect(x: 100, y: 500, width: 880, height: 140))
+        XCTAssertEqual(nodes[1].centerPoint, CGPoint(x: 540, y: 570))
+    }
+
+    func testExpandedWorkflowStepsAndBundleSanitization() async {
+        let cleanDeepLink = DroidBoxStore.sanitizeDeepLink("myapp://login?token=secret123&page=home&api_key=abc")
+        XCTAssertTrue(cleanDeepLink.contains("page=home"))
+        XCTAssertTrue(cleanDeepLink.contains("token=%3CREDACTED%3E") || cleanDeepLink.contains("token=<REDACTED>"))
+        XCTAssertFalse(cleanDeepLink.contains("secret123"))
+        XCTAssertFalse(cleanDeepLink.contains("abc"))
+
+        store.saveScenePresets([
+            DebugScenePreset(name: "Corp", darkMode: true, httpProxy: "10.0.0.2:8888")
+        ])
+        store.saveAutomationWorkflows([
+            AutomationWorkflow(name: "SanitizedWF", steps: [
+                AutomationWorkflowStep(kind: .setProxy, value: "10.0.0.2:8888"),
+                AutomationWorkflowStep(kind: .openDeepLink, value: "myapp://open?token=secret999&tab=2")
+            ])
+        ])
+
+        let sanitizedBundle = store.buildDroidBoxBundle(name: "Team", sanitized: true)
+        XCTAssertEqual(sanitizedBundle.schemaVersion, 2)
+        XCTAssertEqual(sanitizedBundle.scenePresets.first?.httpProxy, "")
+        XCTAssertEqual(sanitizedBundle.workflows?.first?.steps.first?.value, "")
+        XCTAssertFalse(sanitizedBundle.workflows?.first?.steps.last?.value.contains("secret999") ?? true)
+
+        let target = ADBTarget(serial: "emulator-5554", displayName: "pixel", isEmulator: true)
+        let wf = AutomationWorkflow(name: "Extended", steps: [
+            AutomationWorkflowStep(kind: .waitSeconds, value: "0.1"),
+            AutomationWorkflowStep(kind: .shellCommand, value: "input keyevent 4"),
+            AutomationWorkflowStep(kind: .grantPermission, value: "com.example.app android.permission.CAMERA"),
+            AutomationWorkflowStep(kind: .tapCoordinates, value: "540,1200"),
+            AutomationWorkflowStep(kind: .inputText, value: "hello")
+        ])
+        await store.runAutomationWorkflow(wf, on: target)
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "input keyevent 4"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "pm", "grant", "com.example.app", "android.permission.CAMERA"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "input", "tap", "540", "1200"] })
+    }
 }
