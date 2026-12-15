@@ -306,6 +306,25 @@ final class EnvironmentManager: @unchecked Sendable {
         )
     }
 
+    func computeStorageBreakdownAsync(for mode: SDKStorageMode) async -> StorageBreakdown {
+        await Task.detached(priority: .utility) { [self] in
+            computeStorageBreakdown(for: mode)
+        }.value
+    }
+
+    func avdDirectorySizes(for names: [String], mode: SDKStorageMode) async -> [String: Int64] {
+        let avdBaseURL = avdURL(for: mode)
+        return await Task.detached(priority: .utility) { [self] in
+            var sizes: [String: Int64] = [:]
+            sizes.reserveCapacity(names.count)
+            for name in names {
+                let folder = avdBaseURL.appendingPathComponent("\(name).avd", isDirectory: true)
+                sizes[name] = directorySize(at: folder)
+            }
+            return sizes
+        }.value
+    }
+
     func directorySize(at url: URL) -> Int64 {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return 0 }

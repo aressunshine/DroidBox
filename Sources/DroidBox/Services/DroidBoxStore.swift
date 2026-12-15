@@ -320,7 +320,7 @@ final class DroidBoxStore {
             await refreshAVDs()
             await refreshSystemImagesFromCLI()
             await refreshProfilesFromCLI()
-            storageBreakdown = envManager.computeStorageBreakdown(for: storageMode)
+            storageBreakdown = await envManager.computeStorageBreakdownAsync(for: mode)
             if userInitiated {
                 if !envStatus.hasAndroidCLI {
                     showOnboardingSheet = true
@@ -497,9 +497,9 @@ final class DroidBoxStore {
         let avdNames = await fetchAVDNames()
         let runningSnapshot = await fetchRunningEmulatorMap()
 
+        let diskSizes = await envManager.avdDirectorySizes(for: avdNames, mode: storageMode)
         var updated: [AVDDevice] = []
         var updatedLaunchErrors = avdLaunchErrors
-        let avdBaseURL = envManager.avdURL(for: storageMode)
         for name in avdNames {
             let meta = readAVDMetadata(name: name)
             var state: AVDRunState = .stopped
@@ -513,8 +513,7 @@ final class DroidBoxStore {
             } else {
                 launchedProcesses.removeValue(forKey: name)
             }
-            let avdFolder = avdBaseURL.appendingPathComponent("\(name).avd", isDirectory: true)
-            let diskBytes = envManager.directorySize(at: avdFolder)
+            let diskBytes = diskSizes[name] ?? 0
             updated.append(AVDDevice(
                 name: name,
                 profileName: meta.profileName,
@@ -1255,7 +1254,7 @@ final class DroidBoxStore {
         }
         appendLog("$ 已清理 \(avd.name) 用户数据与缓存")
         await refreshAVDs()
-        storageBreakdown = envManager.computeStorageBreakdown(for: storageMode)
+        storageBreakdown = await envManager.computeStorageBreakdownAsync(for: storageMode)
         showToast("已清理 \(avd.name) 用户数据（设备保留）")
     }
 
