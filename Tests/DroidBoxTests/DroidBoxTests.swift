@@ -1076,4 +1076,19 @@ final class DroidBoxStoreMockTests: XCTestCase {
         XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "pm", "grant", "com.example.app", "android.permission.CAMERA"] })
         XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "input", "tap", "540", "1200"] })
     }
+
+    func testTrafficCaptureTunnelAndProxyPortParsing() async {
+        XCTAssertEqual(DroidBoxStore.parseProxyPort(from: "127.0.0.1:8888"), 8888)
+        XCTAssertEqual(DroidBoxStore.parseProxyPort(from: "9090"), 9090)
+        XCTAssertNil(DroidBoxStore.parseProxyPort(from: "bad:port"))
+
+        let target = ADBTarget(serial: "R58M123", displayName: "Pixel", isEmulator: false)
+        await store.enableTrafficCaptureTunnel(hostPort: "127.0.0.1:9090", on: target)
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "R58M123", "reverse", "tcp:9090", "tcp:9090"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "R58M123", "shell", "settings", "put", "global", "http_proxy", "127.0.0.1:9090"] })
+
+        await store.disableTrafficCaptureTunnel(hostPort: "127.0.0.1:9090", on: target)
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "R58M123", "reverse", "--remove", "tcp:9090"] })
+        XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "R58M123", "shell", "settings", "delete", "global", "http_proxy"] })
+    }
 }

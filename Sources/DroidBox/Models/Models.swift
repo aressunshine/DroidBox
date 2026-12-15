@@ -471,6 +471,13 @@ enum LogcatLevel: String, CaseIterable, Identifiable {
     }
 }
 
+struct DetectedProxyTool: Identifiable, Equatable {
+    var id: Int { port }
+    let name: String
+    let port: Int
+    let isListening: Bool
+}
+
 struct LogcatEntry: Identifiable, Equatable {
     let id = UUID()
     let rawLine: String

@@ -175,28 +175,75 @@ extension ADBDebugSheet {
                                 .buttonStyle(.bordered).controlSize(.small)
                         }
 
-                        HStack(spacing: 8) {
-                            Text("动态 HTTP 代理:")
-                                .font(.caption.weight(.medium))
-                            TextField("127.0.0.1:8888", text: $dynamicProxy)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 180)
-                            Button("设置全局代理") {
-                                Task { await store.setDynamicHTTPProxy(dynamicProxy, on: target) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            Button("清除代理") {
-                                Task { await store.clearDynamicHTTPProxy(on: target) }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Text(L10n.pick("抓包伴侣:", "Traffic Proxy:", language: store.appLanguage))
+                                    .font(.caption.weight(.medium))
+                                TextField("127.0.0.1:8888", text: $dynamicProxy)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 150)
 
-                            Button(L10n.pick("推送抓包证书...", "Push CA Cert...", language: store.appLanguage)) {
-                                pickCertAndPush()
+                                Button(L10n.pick("一键隧道抓包", "Tunnel & Proxy", language: store.appLanguage)) {
+                                    Task { await store.enableTrafficCaptureTunnel(hostPort: dynamicProxy, on: target) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .help(L10n.pick("自动建立 adb reverse 隧道并设置设备全局 HTTP 代理", "Setup adb reverse tunnel and set device HTTP proxy", language: store.appLanguage))
+
+                                Button(L10n.pick("清除代理与隧道", "Clear", language: store.appLanguage)) {
+                                    Task { await store.disableTrafficCaptureTunnel(hostPort: dynamicProxy, on: target) }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                Button(L10n.pick("推送证书...", "Push CA...", language: store.appLanguage)) {
+                                    pickCertAndPush()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                Button(L10n.pick("证书设置", "Security Settings", language: store.appLanguage)) {
+                                    Task {
+                                        _ = await store.runADB(serial: target.serial, arguments: ["shell", "am", "start", "-a", "android.settings.SECURITY_SETTINGS"])
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+
+                            HStack(spacing: 6) {
+                                Text(L10n.pick("本机抓包探测:", "Detected:", language: store.appLanguage))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                ForEach(detectedProxies) { tool in
+                                    Button {
+                                        dynamicProxy = "127.0.0.1:\(tool.port)"
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(tool.isListening ? Color.green : Color.secondary.opacity(0.4))
+                                                .frame(width: 6, height: 6)
+                                            Text("\(tool.name) :\(tool.port)")
+                                                .font(.caption2)
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                Button {
+                                    Task { detectedProxies = await store.detectLocalProxyTools() }
+                                } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.caption2)
+                                }
+                                .buttonStyle(.borderless)
+                                .help(L10n.pick("重新探测本机抓包端口", "Re-scan local proxy ports", language: store.appLanguage))
+                            }
+                            .task {
+                                if detectedProxies.isEmpty {
+                                    detectedProxies = await store.detectLocalProxyTools()
+                                }
+                            }
                         }
                     }
                     .padding(8)

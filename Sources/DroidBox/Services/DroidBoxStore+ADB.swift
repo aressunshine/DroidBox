@@ -741,6 +741,77 @@ extension DroidBoxStore {
         }
     }
 
+    func detectLocalProxyTools() async -> [DetectedProxyTool] {
+        let candidates: [(String, Int)] = [
+            ("Charles", 8888),
+            ("Proxyman", 9090),
+            ("mitmproxy", 8080),
+            ("Whistle", 8899)
+        ]
+        return await Task.detached(priority: .utility) {
+            candidates.map { name, port in
+                DetectedProxyTool(name: name, port: port, isListening: Self.isLocalPortListening(port))
+            }
+        }.value
+    }
+
+    nonisolated static func isLocalPortListening(_ port: Int) -> Bool {
+        guard port > 0 && port <= 65535 else { return false }
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { return false }
+        defer { close(sock) }
+
+        var tv = timeval(tv_sec: 0, tv_usec: 150_000)
+        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+
+        let result = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return result == 0
+    }
+
+    nonisolated static func parseProxyPort(from hostPort: String) -> Int? {
+        let trimmed = hostPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let colon = trimmed.lastIndex(of: ":") else {
+            return Int(trimmed)
+        }
+        return Int(trimmed[trimmed.index(after: colon)...])
+    }
+
+    func enableTrafficCaptureTunnel(hostPort: String, on target: ADBTarget) async {
+        let trimmed = hostPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let port = Self.parseProxyPort(from: trimmed), port > 0 && port <= 65535 else {
+            showToast(L10n.pick("代理端口格式无效，请填写如 127.0.0.1:8888", "Invalid proxy format (e.g. 127.0.0.1:8888)", language: appLanguage))
+            return
+        }
+        let revRes = await runADB(serial: target.serial, arguments: ["reverse", "tcp:\(port)", "tcp:\(port)"])
+        let proxyRes = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "global", "http_proxy", "127.0.0.1:\(port)"])
+        if revRes?.exitCode == 0 && proxyRes?.exitCode == 0 {
+            showToast(L10n.pick("已建立抓包隧道 127.0.0.1:\(port)", "Traffic tunnel active on 127.0.0.1:\(port)", language: appLanguage))
+        } else {
+            showToast(L10n.pick("建立抓包隧道失败", "Failed to start traffic tunnel", language: appLanguage))
+        }
+    }
+
+    func disableTrafficCaptureTunnel(hostPort: String, on target: ADBTarget) async {
+        if let port = Self.parseProxyPort(from: hostPort), port > 0 && port <= 65535 {
+            _ = await runADB(serial: target.serial, arguments: ["reverse", "--remove", "tcp:\(port)"])
+        } else {
+            _ = await runADB(serial: target.serial, arguments: ["reverse", "--remove-all"])
+        }
+        _ = await runADB(serial: target.serial, arguments: ["shell", "settings", "put", "global", "http_proxy", ":0"])
+        _ = await runADB(serial: target.serial, arguments: ["shell", "settings", "delete", "global", "http_proxy"])
+        showToast(L10n.pick("已清除代理与抓包隧道", "Cleared proxy & traffic tunnel", language: appLanguage))
+    }
+
     func clearAndRestartApp(packageName: String, on target: ADBTarget) async {
         _ = await runADB(serial: target.serial, arguments: ["shell", "am", "force-stop", packageName])
         _ = await runADB(serial: target.serial, arguments: ["shell", "pm", "clear", packageName])

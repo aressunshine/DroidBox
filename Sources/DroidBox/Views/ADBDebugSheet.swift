@@ -63,6 +63,7 @@ struct ADBDebugSheet: View {
     @State var batteryLevel: Double = 85
     @State var isCharging: Bool = true
     @State var dynamicProxy: String = "127.0.0.1:8888"
+    @State var detectedProxies: [DetectedProxyTool] = []
     @State var darkModeEnabled: Bool = false
     @State var presets: [DebugScenePreset] = []
     @State var newPresetName: String = ""
