@@ -2795,16 +2795,33 @@ final class DroidBoxStore {
         }
     }
 
+    func resolvePID(for packageName: String, on target: ADBTarget) async -> String? {
+        let pkg = packageName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pkg.isEmpty else { return nil }
+        guard let res = await runADB(serial: target.serial, arguments: ["shell", "pidof", "-s", pkg], logCommand: false),
+              res.exitCode == 0 else {
+            return nil
+        }
+        let pid = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return pid.allSatisfy(\.isNumber) && !pid.isEmpty ? pid : nil
+    }
+
     func startLogcat(
         for serial: String,
         level: LogcatLevel,
+        pid: String? = nil,
         onLine: @escaping @MainActor (String) -> Void
     ) -> Process? {
         guard let adbPath = envManager.adbPath(for: storageMode) else { return nil }
         let env = envManager.buildEnvironment(for: storageMode)
+        var args = ["-s", serial, "logcat", "-v", "time"]
+        if let pid = pid?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty {
+            args.append("--pid=\(pid)")
+        }
+        args.append("*:\(level.rawValue)")
         return try? runner.launchDetached(
             executablePath: adbPath,
-            arguments: ["-s", serial, "logcat", "-v", "time", "*:\(level.rawValue)"],
+            arguments: args,
             environment: env
         ) { line in
             Task { @MainActor in

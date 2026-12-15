@@ -975,4 +975,26 @@ final class DroidBoxStoreMockTests: XCTestCase {
         XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "settings", "put", "global", "http_proxy", "127.0.0.1:8888"] })
         XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "emulator-5554", "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "myapp://test"] })
     }
+
+    func testLogcatEntryParsingAndPerfSnapshotJankPercent() {
+        let crash = LogcatEntry.parse("12-15 22:17:51.123 E/AndroidRuntime( 4321): FATAL EXCEPTION: main")
+        XCTAssertEqual(crash.timestamp, "12-15 22:17:51.123")
+        XCTAssertEqual(crash.levelChar, "E")
+        XCTAssertEqual(crash.tag, "AndroidRuntime")
+        XCTAssertEqual(crash.pid, "4321")
+        XCTAssertEqual(crash.message, "FATAL EXCEPTION: main")
+        XCTAssertTrue(crash.isErrorOrFatal)
+        XCTAssertTrue(crash.isCrashHighlight)
+
+        let plain = LogcatEntry.parse("--------- beginning of main")
+        XCTAssertEqual(plain.levelChar, "")
+        XCTAssertEqual(plain.message, "--------- beginning of main")
+        XCTAssertFalse(plain.isCrashHighlight)
+
+        let snap = AppPerformanceSnapshot(memoryMB: 120, cpuPercent: 18.5, totalFrames: 200, jankyFrames: 10)
+        XCTAssertEqual(snap.jankPercent, 5.0, accuracy: 0.001)
+
+        let emptySnap = AppPerformanceSnapshot(memoryMB: 50, cpuPercent: 1.0, totalFrames: 0, jankyFrames: 0)
+        XCTAssertEqual(emptySnap.jankPercent, 0.0, accuracy: 0.001)
+    }
 }

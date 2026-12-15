@@ -92,7 +92,7 @@ struct ADBDebugSheet: View {
     // Logcat state
     @State private var logcatLevel: LogcatLevel = .info
     @State private var logcatFilter: String = ""
-    @State private var logcatLines: [String] = []
+    @State private var logcatEntries: [LogcatEntry] = []
     @State private var logcatProcess: Process?
     @State private var isStreamingLogcat = false
 
@@ -105,12 +105,6 @@ struct ADBDebugSheet: View {
             if lFav != rFav { return lFav && !rFav }
             return lhs.packageName < rhs.packageName
         }
-    }
-
-    private var filteredLogcatLines: [String] {
-        let q = logcatFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return logcatLines }
-        return logcatLines.filter { $0.lowercased().contains(q) }
     }
 
     var body: some View {
@@ -924,144 +918,41 @@ struct ADBDebugSheet: View {
     }
 
     private var logcatTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Picker("级别", selection: $logcatLevel) {
-                    ForEach(LogcatLevel.allCases) { lvl in
-                        Text(lvl.label).tag(lvl)
-                    }
+        LogcatDebugView(
+            store: store,
+            target: target,
+            apps: apps,
+            logcatLevel: $logcatLevel,
+            logcatFilter: $logcatFilter,
+            logcatEntries: $logcatEntries,
+            isStreaming: $isStreamingLogcat,
+            onStart: { pid in startLogcat(pid: pid) },
+            onStop: { stopLogcat() },
+            onClear: {
+                logcatEntries.removeAll()
+                Task {
+                    _ = await store.runADB(serial: target.serial, arguments: ["logcat", "-c"], logCommand: false)
                 }
-                .frame(width: 120)
-                .onChange(of: logcatLevel) { _, _ in
-                    if isStreamingLogcat {
-                        stopLogcat()
-                        startLogcat()
-                    }
-                }
-
-                TextField("过滤关键词或 Tag...", text: $logcatFilter)
-                    .textFieldStyle(.roundedBorder)
-
-                Button(isStreamingLogcat ? "暂停" : "开始") {
-                    if isStreamingLogcat {
-                        stopLogcat()
-                    } else {
-                        startLogcat()
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(isStreamingLogcat ? .orange : nil)
-
-                Button("清空") {
-                    logcatLines.removeAll()
-                    Task {
-                        _ = await store.runADB(serial: target.serial, arguments: ["logcat", "-c"], logCommand: false)
-                    }
-                }
-                .buttonStyle(.bordered)
             }
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(filteredLogcatLines.enumerated()), id: \.offset) { idx, line in
-                            Text(line)
-                                .font(.system(size: 11, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(idx)
-                        }
-                    }
-                    .padding(8)
-                }
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
-                .onChange(of: filteredLogcatLines.count) { _, count in
-                    if count > 0 {
-                        proxy.scrollTo(count - 1, anchor: .bottom)
-                    }
-                }
+        )
+        .task {
+            if apps.isEmpty {
+                await reloadApps()
             }
         }
     }
 
     private var performanceTab: some View {
-        let lang = store.appLanguage
-        let latest = perfSamples.last
-
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                TextField(L10n.pick("输入要监控的应用包名（如 com.example.app）", "Target package name (e.g. com.example.app)", language: lang), text: $perfPackageName)
-                    .textFieldStyle(.roundedBorder)
-
-                if !apps.isEmpty {
-                    Menu(L10n.pick("选择应用", "Pick App", language: lang)) {
-                        ForEach(apps) { app in
-                            Button(app.packageName) {
-                                perfPackageName = app.packageName
-                            }
-                        }
-                    }
-                    .menuStyle(.borderedButton)
-                    .fixedSize()
-                }
-
-                Button(isSamplingPerf ? L10n.pick("停止采样", "Stop", language: lang) : L10n.pick("开始采样", "Start", language: lang)) {
-                    if isSamplingPerf {
-                        stopPerfSampling()
-                    } else {
-                        startPerfSampling()
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(isSamplingPerf ? .orange : nil)
-                .disabled(perfPackageName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            HStack(spacing: 12) {
-                perfMetricCard(
-                    title: L10n.pick("内存 (PSS)", "Memory (PSS)", language: lang),
-                    value: latest.map { String(format: "%.1f MB", $0.memoryMB) } ?? "-",
-                    color: .blue
-                )
-                perfMetricCard(
-                    title: "CPU",
-                    value: latest.map { String(format: "%.1f%%", $0.cpuPercent) } ?? "-",
-                    color: .green
-                )
-                perfMetricCard(
-                    title: L10n.pick("掉帧 (Janky)", "Janky Frames", language: lang),
-                    value: latest.map { "\($0.jankyFrames) / \($0.totalFrames)" } ?? "-",
-                    color: .orange
-                )
-            }
-
-            GroupBox(L10n.pick("内存采样趋势（最近 20 次）", "Memory Trend (Last 20 Samples)", language: lang)) {
-                if perfSamples.isEmpty {
-                    Text(L10n.pick("点击「开始采样」每 2 秒采集一次性能指标", "Click Start to sample metrics every 2 seconds", language: lang))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 160)
-                } else {
-                    let maxMem = max(perfSamples.map(\.memoryMB).max() ?? 100, 50)
-                    HStack(alignment: .bottom, spacing: 6) {
-                        ForEach(Array(perfSamples.enumerated()), id: \.offset) { _, sample in
-                            let ratio = CGFloat(sample.memoryMB / maxMem)
-                            VStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(Color.blue.opacity(0.75))
-                                    .frame(width: 18, height: max(8, ratio * 130))
-                            }
-                        }
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 160, alignment: .bottomLeading)
-                    .padding(10)
-                }
-            }
-
-            Spacer()
-        }
+        PerformanceDebugView(
+            store: store,
+            target: target,
+            apps: apps,
+            perfPackageName: $perfPackageName,
+            perfSamples: $perfSamples,
+            isSamplingPerf: $isSamplingPerf,
+            onStart: { startPerfSampling() },
+            onStop: { stopPerfSampling() }
+        )
         .task {
             if apps.isEmpty {
                 await reloadApps()
@@ -1070,21 +961,6 @@ struct ADBDebugSheet: View {
                 perfPackageName = first.packageName
             }
         }
-    }
-
-    private func perfMetricCard(title: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.title3.weight(.semibold).monospacedDigit())
-                .foregroundStyle(color)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
     }
 
     private func permissionsSheet(for app: InstalledApp) -> some View {
@@ -1154,8 +1030,8 @@ struct ADBDebugSheet: View {
             while !Task.isCancelled {
                 let sample = await store.fetchPerformanceSnapshot(for: pkg, on: target)
                 perfSamples.append(sample)
-                if perfSamples.count > 20 {
-                    perfSamples.removeFirst(perfSamples.count - 20)
+                if perfSamples.count > 60 {
+                    perfSamples.removeFirst(perfSamples.count - 60)
                 }
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -1190,13 +1066,13 @@ struct ADBDebugSheet: View {
         isLoadingApps = false
     }
 
-    private func startLogcat() {
+    private func startLogcat(pid: String? = nil) {
         stopLogcat()
         isStreamingLogcat = true
-        logcatProcess = store.startLogcat(for: target.serial, level: logcatLevel) { line in
-            logcatLines.append(line)
-            if logcatLines.count > 1000 {
-                logcatLines.removeFirst(logcatLines.count - 1000)
+        logcatProcess = store.startLogcat(for: target.serial, level: logcatLevel, pid: pid) { line in
+            logcatEntries.append(LogcatEntry.parse(line))
+            if logcatEntries.count > 2000 {
+                logcatEntries.removeFirst(logcatEntries.count - 2000)
             }
         }
     }

@@ -125,11 +125,34 @@ struct AppPermission: Identifiable, Equatable {
     var isGranted: Bool
 }
 
-struct AppPerformanceSnapshot: Equatable {
+struct AppPerformanceSnapshot: Equatable, Identifiable {
+    let id: UUID
+    let timestamp: Date
     let memoryMB: Double
     let cpuPercent: Double
     let totalFrames: Int
     let jankyFrames: Int
+
+    var jankPercent: Double {
+        guard totalFrames > 0 else { return 0 }
+        return min(100, Double(jankyFrames) / Double(totalFrames) * 100.0)
+    }
+
+    init(
+        id: UUID = UUID(),
+        timestamp: Date = Date(),
+        memoryMB: Double,
+        cpuPercent: Double,
+        totalFrames: Int,
+        jankyFrames: Int
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.memoryMB = memoryMB
+        self.cpuPercent = cpuPercent
+        self.totalFrames = totalFrames
+        self.jankyFrames = jankyFrames
+    }
 }
 
 struct PendingAPKReinstall: Identifiable, Equatable {
@@ -414,5 +437,57 @@ enum LogcatLevel: String, CaseIterable, Identifiable {
         case .warn: return "Warn"
         case .error: return "Error"
         }
+    }
+}
+
+struct LogcatEntry: Identifiable, Equatable {
+    let id = UUID()
+    let rawLine: String
+    let timestamp: String
+    let levelChar: String
+    let tag: String
+    let pid: String
+    let message: String
+
+    var isErrorOrFatal: Bool {
+        levelChar == "E" || levelChar == "F"
+    }
+
+    var isCrashHighlight: Bool {
+        levelChar == "F"
+            || rawLine.contains("FATAL EXCEPTION")
+            || rawLine.contains("ANR in ")
+            || rawLine.contains("Fatal signal")
+            || rawLine.contains("Caused by:")
+    }
+
+    static func parse(_ rawLine: String) -> LogcatEntry {
+        // Matches `logcat -v time`: `12-15 22:17:51.123 E/AndroidRuntime( 1234): message`
+        let pattern = #"^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+([VDIWEF])/([^\(]+)\(\s*(\d+)\):\s?(.*)$"#
+        if let regex = try? NSRegularExpression(pattern: pattern),
+           let match = regex.firstMatch(in: rawLine, range: NSRange(rawLine.startIndex..., in: rawLine)),
+           match.numberOfRanges == 6,
+           let tsRange = Range(match.range(at: 1), in: rawLine),
+           let lvlRange = Range(match.range(at: 2), in: rawLine),
+           let tagRange = Range(match.range(at: 3), in: rawLine),
+           let pidRange = Range(match.range(at: 4), in: rawLine),
+           let msgRange = Range(match.range(at: 5), in: rawLine) {
+            return LogcatEntry(
+                rawLine: rawLine,
+                timestamp: String(rawLine[tsRange]),
+                levelChar: String(rawLine[lvlRange]),
+                tag: String(rawLine[tagRange]).trimmingCharacters(in: .whitespaces),
+                pid: String(rawLine[pidRange]),
+                message: String(rawLine[msgRange])
+            )
+        }
+        return LogcatEntry(
+            rawLine: rawLine,
+            timestamp: "",
+            levelChar: "",
+            tag: "",
+            pid: "",
+            message: rawLine
+        )
     }
 }
