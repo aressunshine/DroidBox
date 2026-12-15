@@ -1,20 +1,18 @@
 cask "droidbox" do
-  version "1.0.9"
-  sha256 "b5b35cc165b432bfff1866459a86dd767528c9719d459313d34f97774604724e"
+  version "1.0.10"
+  sha256 "4a218bc736125c3c7d98ecb4ffc1b4d28885d6683bcc16900ebd85619da5c032"
 
   url "https://github.com/aressunshine/DroidBox/releases/download/v#{version}/DroidBox.dmg"
   name "DroidBox"
-  desc "Lightweight native macOS Android emulator manager"
+  desc "Lightweight native Android emulator and ADB manager"
   homepage "https://github.com/aressunshine/DroidBox"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "DroidBox.app"
 
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-cr", "#{appdir}/DroidBox.app"],
-                   sudo: false
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-cr", "/Applications/DroidBox.app"]
   end
 
   zap trash: [
