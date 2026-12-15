@@ -43,60 +43,60 @@ struct ADBDebugSheet: View {
         }
     }
 
-    @State private var selectedTab: DebugTab = .tools
+    @State var selectedTab: DebugTab = .tools
 
     // Tools state
-    @State private var deepLinkURI: String = "https://"
-    @State private var inputText: String = ""
-    @State private var foregroundActivity: String = ""
+    @State var deepLinkURI: String = "https://"
+    @State var inputText: String = ""
+    @State var foregroundActivity: String = ""
 
     // Simulation & Dev options state
-    @State private var fontScale: Double = 1.0
-    @State private var mockLat: String = "39.9042"
-    @State private var mockLon: String = "116.4074"
-    @State private var networkSpeed: String = "full"
-    @State private var wifiEnabled: Bool = true
-    @State private var mobileDataEnabled: Bool = true
-    @State private var batteryLevel: Double = 85
-    @State private var isCharging: Bool = true
-    @State private var dynamicProxy: String = "127.0.0.1:8888"
-    @State private var darkModeEnabled: Bool = false
-    @State private var presets: [DebugScenePreset] = []
-    @State private var newPresetName: String = ""
-    @State private var workflows: [AutomationWorkflow] = []
-    @State private var newWorkflowName: String = ""
-    @State private var wfClearPackage: String = ""
-    @State private var wfAPKPath: String = ""
-    @State private var wfDeepLink: String = ""
-    @State private var wfTakeScreenshot: Bool = true
+    @State var fontScale: Double = 1.0
+    @State var mockLat: String = "39.9042"
+    @State var mockLon: String = "116.4074"
+    @State var networkSpeed: String = "full"
+    @State var wifiEnabled: Bool = true
+    @State var mobileDataEnabled: Bool = true
+    @State var batteryLevel: Double = 85
+    @State var isCharging: Bool = true
+    @State var dynamicProxy: String = "127.0.0.1:8888"
+    @State var darkModeEnabled: Bool = false
+    @State var presets: [DebugScenePreset] = []
+    @State var newPresetName: String = ""
+    @State var workflows: [AutomationWorkflow] = []
+    @State var newWorkflowName: String = ""
+    @State var wfClearPackage: String = ""
+    @State var wfAPKPath: String = ""
+    @State var wfDeepLink: String = ""
+    @State var wfTakeScreenshot: Bool = true
 
     // File browser state
-    @State private var currentRemotePath: String = "/sdcard"
-    @State private var remoteFiles: [RemoteFileItem] = []
-    @State private var isLoadingFiles: Bool = false
+    @State var currentRemotePath: String = "/sdcard"
+    @State var remoteFiles: [RemoteFileItem] = []
+    @State var isLoadingFiles: Bool = false
 
     // Apps state
-    @State private var apps: [InstalledApp] = []
-    @State private var appSearch: String = ""
-    @State private var isLoadingApps = false
-    @State private var permissionsApp: InstalledApp? = nil
-    @State private var appPermissions: [AppPermission] = []
-    @State private var isLoadingPermissions = false
+    @State var apps: [InstalledApp] = []
+    @State var appSearch: String = ""
+    @State var isLoadingApps = false
+    @State var permissionsApp: InstalledApp? = nil
+    @State var appPermissions: [AppPermission] = []
+    @State var isLoadingPermissions = false
 
     // Performance monitor state
-    @State private var perfPackageName: String = ""
-    @State private var perfSamples: [AppPerformanceSnapshot] = []
-    @State private var isSamplingPerf = false
-    @State private var perfTask: Task<Void, Never>? = nil
+    @State var perfPackageName: String = ""
+    @State var perfSamples: [AppPerformanceSnapshot] = []
+    @State var isSamplingPerf = false
+    @State var perfTask: Task<Void, Never>? = nil
 
     // Logcat state
-    @State private var logcatLevel: LogcatLevel = .info
-    @State private var logcatFilter: String = ""
-    @State private var logcatEntries: [LogcatEntry] = []
-    @State private var logcatProcess: Process?
-    @State private var isStreamingLogcat = false
+    @State var logcatLevel: LogcatLevel = .info
+    @State var logcatFilter: String = ""
+    @State var logcatEntries: [LogcatEntry] = []
+    @State var logcatProcess: Process?
+    @State var isStreamingLogcat = false
 
-    private var filteredApps: [InstalledApp] {
+    var filteredApps: [InstalledApp] {
         let q = appSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let base = q.isEmpty ? apps : apps.filter { $0.packageName.lowercased().contains(q) }
         return base.sorted { lhs, rhs in
@@ -180,742 +180,6 @@ struct ADBDebugSheet: View {
         }
     }
 
-    private var toolsTab: some View {
-        let lang = store.appLanguage
-        return VStack(alignment: .leading, spacing: 16) {
-            GroupBox(L10n.pick("Deep Link / URI 拉起", "Deep Link / URI", language: lang)) {
-                HStack(spacing: 8) {
-                    TextField("myapp://profile/123 or https://example.com", text: $deepLinkURI)
-                        .textFieldStyle(.roundedBorder)
-                    Button(L10n.pick("发送拉起", "Launch", language: lang)) {
-                        Task {
-                            let trimmed = deepLinkURI.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else { return }
-                            let res = await store.runADB(
-                                serial: target.serial,
-                                arguments: ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", trimmed]
-                            )
-                            store.showToast(res?.exitCode == 0 ? L10n.pick("已发送 Deep Link", "Deep Link sent", language: lang) : L10n.pick("拉起 Deep Link 失败", "Failed to launch Deep Link", language: lang))
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(deepLinkURI.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .padding(8)
-            }
-
-            GroupBox(L10n.pick("文件与设备操作", "Files & Device Actions", language: lang)) {
-                HStack(spacing: 10) {
-                    Button {
-                        pickFileAndPush(to: "/sdcard/Download")
-                    } label: {
-                        Label(L10n.pick("推送文件", "Push File", language: lang), systemImage: "doc.badge.plus")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        Task { await store.takeScreenshot(of: target) }
-                    } label: {
-                        Label(L10n.pick("截屏", "Screenshot", language: lang), systemImage: "camera")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        Task { await store.toggleScreenRecord(for: target) }
-                    } label: {
-                        let recording = store.recordingSerials.contains(target.serial)
-                        Label(recording ? L10n.pick("停止录屏", "Stop Rec", language: lang) : L10n.pick("录屏", "Record", language: lang), systemImage: recording ? "stop.circle.fill" : "record.circle")
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(store.recordingSerials.contains(target.serial) ? .red : nil)
-
-                    Button {
-                        Task { await store.exportBugreport(for: target) }
-                    } label: {
-                        Label(L10n.pick("导出 Bugreport", "Bugreport", language: lang), systemImage: "ladybug")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Menu {
-                        Button(L10n.pick("常规重启", "Reboot", language: lang)) {
-                            Task { await store.rebootDevice(target) }
-                        }
-                        Button(L10n.pick("重启到 Recovery", "Reboot to Recovery", language: lang)) {
-                            Task { await store.rebootDevice(target, mode: "recovery") }
-                        }
-                        Button(L10n.pick("重启到 Bootloader", "Reboot to Bootloader", language: lang)) {
-                            Task { await store.rebootDevice(target, mode: "bootloader") }
-                        }
-                    } label: {
-                        Label(L10n.pick("重启设备", "Reboot", language: lang), systemImage: "arrow.trianglehead.2.counterclockwise")
-                    }
-                    .menuStyle(.borderedButton)
-                    .fixedSize()
-                }
-                .padding(8)
-            }
-
-            GroupBox(L10n.pick("文本快捷输入（Mac → 设备）", "Quick Text Input (Mac → Device)", language: lang)) {
-                HStack(spacing: 8) {
-                    TextField(L10n.pick("输入要发送到当前焦点输入框的文本...", "Text to send to focused input...", language: lang), text: $inputText)
-                        .textFieldStyle(.roundedBorder)
-                    Button(L10n.pick("发送", "Send", language: lang)) {
-                        let text = inputText
-                        Task { await store.sendText(text, to: target) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(inputText.isEmpty)
-
-                    Button(L10n.pick("发送 Mac 剪贴板", "Send Clipboard", language: lang)) {
-                        if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
-                            Task { await store.sendText(clip, to: target) }
-                        } else {
-                            store.showToast(L10n.pick("Mac 剪贴板为空", "Mac clipboard is empty", language: lang))
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding(8)
-            }
-
-            GroupBox(L10n.pick("当前前台 Activity", "Foreground Activity", language: lang)) {
-                HStack(spacing: 8) {
-                    Button(L10n.pick("获取前台 Activity", "Fetch Activity", language: lang)) {
-                        Task {
-                            if let activity = await store.getForegroundActivity(for: target) {
-                                foregroundActivity = activity
-                            } else {
-                                foregroundActivity = L10n.pick("未检测到前台 Activity", "No foreground activity found", language: lang)
-                            }
-                        }
-                    }
-                    .buttonStyle(.bordered)
-
-                    Text(foregroundActivity.isEmpty ? L10n.pick("点击左侧按钮读取", "Click Fetch to inspect", language: lang) : foregroundActivity)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(foregroundActivity.isEmpty ? .secondary : .primary)
-                        .textSelection(.enabled)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    Spacer()
-                }
-                .padding(8)
-            }
-
-            GroupBox(L10n.pick("常用系统按键", "Hardware Keys", language: lang)) {
-                HStack(spacing: 10) {
-                    keyButton(L10n.pick("返回 (Back)", "Back", language: lang), keyCode: "4")
-                    keyButton(L10n.pick("主页 (Home)", "Home", language: lang), keyCode: "3")
-                    keyButton(L10n.pick("多任务 (Recents)", "Recents", language: lang), keyCode: "187")
-                    keyButton(L10n.pick("电源键 (Power)", "Power", language: lang), keyCode: "26")
-                    keyButton(L10n.pick("音量+", "Vol+", language: lang), keyCode: "24")
-                    keyButton(L10n.pick("音量-", "Vol-", language: lang), keyCode: "25")
-                }
-                .padding(8)
-            }
-
-            Spacer()
-        }
-    }
-
-    private var workflowsTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                GroupBox(L10n.pick("调试场景预设", "Debug Scene Presets", language: store.appLanguage)) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            TextField("输入预设名称（如 弱网低电量夜间）", text: $newPresetName)
-                                .textFieldStyle(.roundedBorder)
-                            Button("保存当前状态为预设") {
-                                let name = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !name.isEmpty else { return }
-                                let preset = DebugScenePreset(
-                                    name: name,
-                                    darkMode: darkModeEnabled,
-                                    fontScale: fontScale,
-                                    networkSpeed: networkSpeed,
-                                    batteryLevel: Int(batteryLevel),
-                                    isCharging: isCharging,
-                                    httpProxy: dynamicProxy,
-                                    mockLatitude: mockLat,
-                                    mockLongitude: mockLon
-                                )
-                                presets.append(preset)
-                                store.saveScenePresets(presets)
-                                newPresetName = ""
-                                store.showToast("已保存预设「\(name)」")
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-
-                        if !presets.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(presets) { preset in
-                                        HStack(spacing: 4) {
-                                            Button(preset.name) {
-                                                darkModeEnabled = preset.darkMode
-                                                fontScale = preset.fontScale
-                                                networkSpeed = preset.networkSpeed
-                                                batteryLevel = Double(preset.batteryLevel)
-                                                isCharging = preset.isCharging
-                                                dynamicProxy = preset.httpProxy
-                                                if !preset.mockLatitude.isEmpty { mockLat = preset.mockLatitude }
-                                                if !preset.mockLongitude.isEmpty { mockLon = preset.mockLongitude }
-                                                Task { await store.applyScenePreset(preset, on: target) }
-                                            }
-                                            .buttonStyle(.bordered)
-                                            .controlSize(.small)
-
-                                            Button {
-                                                presets.removeAll { $0.id == preset.id }
-                                                store.saveScenePresets(presets)
-                                            } label: {
-                                                Image(systemName: "xmark.circle.fill")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(8)
-                }
-
-                GroupBox(L10n.pick("自动化回归流水线 (Action Workflows)", "Automation Workflows", language: store.appLanguage)) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            TextField(L10n.pick("流水线名称（如 回归准备）", "Workflow name", language: store.appLanguage), text: $newWorkflowName)
-                                .textFieldStyle(.roundedBorder)
-                            TextField(L10n.pick("清数据包名（可选）", "Clear pkg (optional)", language: store.appLanguage), text: $wfClearPackage)
-                                .textFieldStyle(.roundedBorder)
-                            TextField(L10n.pick("Deep Link（可选）", "Deep Link (optional)", language: store.appLanguage), text: $wfDeepLink)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        HStack(spacing: 8) {
-                            TextField(L10n.pick("APK 路径（可选）", "APK path (optional)", language: store.appLanguage), text: $wfAPKPath)
-                                .textFieldStyle(.roundedBorder)
-                            Toggle(L10n.pick("末尾截屏", "Screenshot", language: store.appLanguage), isOn: $wfTakeScreenshot)
-                            Button(L10n.pick("保存流水线", "Save Workflow", language: store.appLanguage)) {
-                                let name = newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !name.isEmpty else { return }
-                                var steps: [AutomationWorkflowStep] = []
-                                if !wfClearPackage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    steps.append(AutomationWorkflowStep(kind: .clearData, value: wfClearPackage))
-                                }
-                                if !wfAPKPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    steps.append(AutomationWorkflowStep(kind: .installAPK, value: wfAPKPath))
-                                }
-                                steps.append(AutomationWorkflowStep(kind: .setDarkMode, value: darkModeEnabled ? "true" : "false"))
-                                if !dynamicProxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    steps.append(AutomationWorkflowStep(kind: .setProxy, value: dynamicProxy))
-                                }
-                                if !wfDeepLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    steps.append(AutomationWorkflowStep(kind: .openDeepLink, value: wfDeepLink))
-                                }
-                                if wfTakeScreenshot {
-                                    steps.append(AutomationWorkflowStep(kind: .takeScreenshot))
-                                }
-                                let wf = AutomationWorkflow(name: name, steps: steps)
-                                workflows.append(wf)
-                                store.saveAutomationWorkflows(workflows)
-                                newWorkflowName = ""
-                                store.showToast(L10n.pick("已保存流水线「\(name)」", "Saved workflow \"\(name)\"", language: store.appLanguage))
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-
-                        if !workflows.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(workflows) { wf in
-                                        HStack(spacing: 4) {
-                                            Button("▶ \(wf.name) (\(wf.steps.count))") {
-                                                Task { await store.runAutomationWorkflow(wf, on: target) }
-                                            }
-                                            .buttonStyle(.bordered)
-                                            .controlSize(.small)
-
-                                            Button {
-                                                workflows.removeAll { $0.id == wf.id }
-                                                store.saveAutomationWorkflows(workflows)
-                                            } label: {
-                                                Image(systemName: "xmark.circle.fill")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(8)
-                }
-            }
-        }
-    }
-
-    private var simulationTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                GroupBox(L10n.pick("开发者选项与动态全局代理", "Developer Options & Dynamic Proxy", language: store.appLanguage)) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Text("布局边界:")
-                                .font(.caption.weight(.medium))
-                            Button("开启") { Task { await store.setLayoutBounds(true, on: target) } }
-                                .buttonStyle(.bordered).controlSize(.small)
-                            Button("关闭") { Task { await store.setLayoutBounds(false, on: target) } }
-                                .buttonStyle(.bordered).controlSize(.small)
-
-                            Divider().frame(height: 16)
-
-                            Text("指针位置:")
-                                .font(.caption.weight(.medium))
-                            Button("开启") { Task { await store.setPointerLocation(true, on: target) } }
-                                .buttonStyle(.bordered).controlSize(.small)
-                            Button("关闭") { Task { await store.setPointerLocation(false, on: target) } }
-                                .buttonStyle(.bordered).controlSize(.small)
-
-                            Divider().frame(height: 16)
-
-                            Text("过度绘制:")
-                                .font(.caption.weight(.medium))
-                            Button("开启") { Task { await store.setGPUOverdraw(true, on: target) } }
-                                .buttonStyle(.bordered).controlSize(.small)
-                            Button("关闭") { Task { await store.setGPUOverdraw(false, on: target) } }
-                                .buttonStyle(.bordered).controlSize(.small)
-                        }
-
-                        HStack(spacing: 8) {
-                            Text("动态 HTTP 代理:")
-                                .font(.caption.weight(.medium))
-                            TextField("127.0.0.1:8888", text: $dynamicProxy)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 180)
-                            Button("设置全局代理") {
-                                Task { await store.setDynamicHTTPProxy(dynamicProxy, on: target) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            Button("清除代理") {
-                                Task { await store.clearDynamicHTTPProxy(on: target) }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            Button(L10n.pick("推送抓包证书...", "Push CA Cert...", language: store.appLanguage)) {
-                                pickCertAndPush()
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(8)
-                }
-
-                GroupBox("显示与无障碍") {
-                    HStack(spacing: 10) {
-                        Text("深色模式:")
-                            .font(.caption.weight(.medium))
-                        Button("开启深色") {
-                            darkModeEnabled = true
-                            Task {
-                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "cmd", "uimode", "night", "yes"])
-                                store.showToast(res?.exitCode == 0 ? "已开启深色模式" : "切换深色模式失败")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button("切换浅色") {
-                            darkModeEnabled = false
-                            Task {
-                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "cmd", "uimode", "night", "no"])
-                                store.showToast(res?.exitCode == 0 ? "已关闭深色模式" : "切换深色模式失败")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Spacer()
-
-                        Text("字体缩放:")
-                            .font(.caption.weight(.medium))
-                        Picker("", selection: $fontScale) {
-                            Text("0.85x").tag(0.85)
-                            Text("1.00x").tag(1.0)
-                            Text("1.15x").tag(1.15)
-                            Text("1.30x").tag(1.3)
-                        }
-                        .frame(width: 100)
-                        .onChange(of: fontScale) { _, val in
-                            Task {
-                                let value = String(format: "%.2f", val)
-                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "settings", "put", "system", "font_scale", value])
-                                store.showToast(res?.exitCode == 0 ? "已设置字体缩放为 \(value)x" : "设置字体缩放失败")
-                            }
-                        }
-                    }
-                    .padding(8)
-                }
-
-                if target.isEmulator {
-                    GroupBox("GPS 虚拟定位（模拟器）") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 8) {
-                                TextField("纬度 (Lat)", text: $mockLat)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 120)
-                                TextField("经度 (Lon)", text: $mockLon)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 120)
-                                Button("设置定位") {
-                                    if let lat = Double(mockLat), let lon = Double(mockLon) {
-                                        Task {
-                                            let lonStr = String(format: "%.6f", lon)
-                                            let latStr = String(format: "%.6f", lat)
-                                            let res = await store.runADB(serial: target.serial, arguments: ["emu", "geo", "fix", lonStr, latStr])
-                                            store.showToast(res?.exitCode == 0 ? "已模拟定位 (\(latStr), \(lonStr))" : "设置模拟定位失败")
-                                        }
-                                    }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                            }
-
-                            HStack(spacing: 8) {
-                                Text("快捷城市:")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                cityPresetButton("北京", lat: "39.9042", lon: "116.4074")
-                                cityPresetButton("上海", lat: "31.2304", lon: "121.4737")
-                                cityPresetButton("旧金山", lat: "37.7749", lon: "-122.4194")
-                                cityPresetButton("东京", lat: "35.6762", lon: "139.6503")
-                            }
-                        }
-                        .padding(8)
-                    }
-                }
-
-                GroupBox("网络与电池模拟") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            Toggle("Wi-Fi", isOn: $wifiEnabled)
-                            Toggle("移动数据", isOn: $mobileDataEnabled)
-                            Button("应用开关") {
-                                Task {
-                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "svc", "wifi", wifiEnabled ? "enable" : "disable"])
-                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "svc", "data", mobileDataEnabled ? "enable" : "disable"])
-                                    store.showToast("已更新 Wi-Fi / 移动数据状态")
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            Spacer()
-
-                            if target.isEmulator {
-                                Picker("网速", selection: $networkSpeed) {
-                                    Text("全速 (full)").tag("full")
-                                    Text("4G (lte)").tag("lte")
-                                    Text("3G (umts)").tag("umts")
-                                    Text("2G (edge)").tag("edge")
-                                }
-                                .frame(width: 140)
-                                .onChange(of: networkSpeed) { _, spd in
-                                    Task {
-                                        let res = await store.runADB(serial: target.serial, arguments: ["emu", "network", "speed", spd])
-                                        store.showToast(res?.exitCode == 0 ? "已切换网络速率: \(spd)" : "切换网络速率失败")
-                                    }
-                                }
-                            }
-                        }
-
-                        HStack(spacing: 12) {
-                            Text("电量: \(Int(batteryLevel))%")
-                                .font(.caption.monospacedDigit())
-                                .frame(width: 72, alignment: .leading)
-                            Slider(value: $batteryLevel, in: 0...100, step: 1)
-                            Toggle("充电中", isOn: $isCharging)
-                            Button("应用电量") {
-                                Task {
-                                    let clamped = min(max(Int(batteryLevel), 0), 100)
-                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "dumpsys", "battery", "set", "level", "\(clamped)"])
-                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "dumpsys", "battery", "set", "ac", isCharging ? "1" : "0"])
-                                    store.showToast("已模拟电量 \(clamped)%")
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            Button("恢复真实") {
-                                Task {
-                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "dumpsys", "battery", "reset"])
-                                    store.showToast("已恢复真实电量状态")
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(8)
-                }
-            }
-        }
-        .onAppear {
-            presets = store.loadScenePresets()
-            workflows = store.loadAutomationWorkflows()
-        }
-    }
-
-    private var filesTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Button {
-                    let parent = (currentRemotePath as NSString).deletingLastPathComponent
-                    currentRemotePath = parent.isEmpty ? "/" : parent
-                    Task { await reloadFiles() }
-                } label: {
-                    Image(systemName: "chevron.up")
-                }
-                .buttonStyle(.bordered)
-                .disabled(currentRemotePath == "/")
-
-                Text(currentRemotePath)
-                    .font(.system(.callout, design: .monospaced))
-                    .lineLimit(1)
-                    .truncationMode(.head)
-
-                Spacer()
-
-                Button {
-                    pickFileAndPush(to: currentRemotePath)
-                } label: {
-                    Label("上传到此目录", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    Task { await reloadFiles() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .disabled(isLoadingFiles)
-            }
-
-            if isLoadingFiles {
-                ProgressView("正在读取设备目录...")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if remoteFiles.isEmpty {
-                Text("当前目录为空或无访问权限")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(remoteFiles) { item in
-                    HStack(spacing: 10) {
-                        Image(systemName: item.isDirectory ? "folder.fill" : "doc")
-                            .foregroundStyle(item.isDirectory ? Color.accentColor : .secondary)
-
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(item.name)
-                                .font(.system(.callout, design: .monospaced))
-                                .lineLimit(1)
-                            Text("\(item.sizeText) · \(item.modifiedText)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        if item.isDirectory {
-                            Button("打开") {
-                                currentRemotePath = item.fullPath
-                                Task { await reloadFiles() }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        } else {
-                            Button(L10n.pick("下载到导出目录", "Download", language: store.appLanguage)) {
-                                Task { await store.pullRemoteFile(item, on: target) }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-
-                        Button(role: .destructive) {
-                            Task {
-                                if await store.deleteRemoteFile(item, on: target) {
-                                    await reloadFiles()
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    .padding(.vertical, 2)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-        }
-        .task {
-            if remoteFiles.isEmpty {
-                await reloadFiles()
-            }
-        }
-    }
-
-    private func cityPresetButton(_ title: String, lat: String, lon: String) -> some View {
-        Button(title) {
-            mockLat = lat
-            mockLon = lon
-            if let latD = Double(lat), let lonD = Double(lon) {
-                Task {
-                    let lonStr = String(format: "%.6f", lonD)
-                    let latStr = String(format: "%.6f", latD)
-                    let res = await store.runADB(serial: target.serial, arguments: ["emu", "geo", "fix", lonStr, latStr])
-                    store.showToast(res?.exitCode == 0 ? "已模拟定位 (\(latStr), \(lonStr))" : "设置模拟定位失败")
-                }
-            }
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-    }
-
-    private func keyButton(_ title: String, keyCode: String) -> some View {
-        Button(title) {
-            Task {
-                _ = await store.runADB(serial: target.serial, arguments: ["shell", "input", "keyevent", keyCode], logCommand: false)
-            }
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-    }
-
-    private var appsTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                TextField("搜索包名...", text: $appSearch)
-                    .textFieldStyle(.roundedBorder)
-                Button {
-                    Task { await reloadApps() }
-                } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .disabled(isLoadingApps)
-            }
-
-            if isLoadingApps {
-                ProgressView("正在读取已安装应用...")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if filteredApps.isEmpty {
-                Text(apps.isEmpty ? "未检测到第三方应用" : "没有匹配的应用")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(filteredApps) { app in
-                    HStack {
-                        Button {
-                            store.toggleFavoriteApp(app.packageName)
-                        } label: {
-                            Image(systemName: store.isFavoriteApp(app.packageName) ? "star.fill" : "star")
-                                .font(.caption)
-                                .foregroundStyle(store.isFavoriteApp(app.packageName) ? .yellow : .secondary)
-                        }
-                        .buttonStyle(.plain)
-
-                        Text(app.packageName)
-                            .font(.system(.callout, design: .monospaced))
-                            .lineLimit(1)
-                        Spacer()
-                        Button(L10n.pick("清数据重启", "Reset & Run", language: store.appLanguage)) {
-                            Task { await store.clearAndRestartApp(packageName: app.packageName, on: target) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-
-                        Button(L10n.pick("权限", "Perms", language: store.appLanguage)) {
-                            permissionsApp = app
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button(L10n.pick("版本", "Ver", language: store.appLanguage)) {
-                            Task {
-                                if let info = await store.getAppVersionInfo(packageName: app.packageName, on: target) {
-                                    store.showToast("\(app.packageName): \(info)")
-                                } else {
-                                    store.showToast("未获取到版本信息")
-                                }
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button("导出 APK") {
-                            Task { await store.exportAPK(packageName: app.packageName, on: target) }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button("强行停止") {
-                            Task {
-                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "am", "force-stop", app.packageName])
-                                store.showToast(res?.exitCode == 0 ? "已强行停止 \(app.packageName)" : "停止应用失败")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button("清除数据") {
-                            Task {
-                                let res = await store.runADB(serial: target.serial, arguments: ["shell", "pm", "clear", app.packageName])
-                                store.showToast(res?.exitCode == 0 ? "已清除 \(app.packageName) 数据" : "清除数据失败")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button("卸载", role: .destructive) {
-                            Task {
-                                let res = await store.runADB(serial: target.serial, arguments: ["uninstall", app.packageName])
-                                if res?.exitCode == 0 {
-                                    store.showToast("已卸载 \(app.packageName)")
-                                    await reloadApps()
-                                } else {
-                                    store.showToast("卸载失败: \(app.packageName)")
-                                }
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    .padding(.vertical, 2)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-        }
-        .task {
-            if apps.isEmpty {
-                await reloadApps()
-            }
-        }
-    }
 
     private var logcatTab: some View {
         LogcatDebugView(
@@ -963,65 +227,8 @@ struct ADBDebugSheet: View {
         }
     }
 
-    private func permissionsSheet(for app: InstalledApp) -> some View {
-        let lang = store.appLanguage
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.pick("运行时权限管理", "Runtime Permissions", language: lang))
-                        .font(.headline)
-                    Text(app.packageName)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(L10n.pick("关闭", "Close", language: lang)) {
-                    permissionsApp = nil
-                }
-                .buttonStyle(.borderless)
-            }
 
-            if isLoadingPermissions {
-                ProgressView(L10n.pick("正在读取权限...", "Loading permissions...", language: lang))
-                    .frame(maxWidth: .infinity, minHeight: 220)
-            } else if appPermissions.isEmpty {
-                Text(L10n.pick("未检测到运行时权限", "No runtime permissions found", language: lang))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 220)
-            } else {
-                List($appPermissions) { $perm in
-                    Toggle(isOn: Binding(
-                        get: { perm.isGranted },
-                        set: { newVal in
-                            let permName = perm.name
-                            perm.isGranted = newVal
-                            Task {
-                                let ok = await store.setAppPermission(permName, granted: newVal, packageName: app.packageName, on: target)
-                                if !ok, let idx = appPermissions.firstIndex(where: { $0.name == permName }) {
-                                    appPermissions[idx].isGranted = !newVal
-                                }
-                            }
-                        }
-                    )) {
-                        Text(perm.name)
-                            .font(.system(.caption, design: .monospaced))
-                    }
-                }
-                .frame(height: 260)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-        }
-        .padding(20)
-        .frame(width: 480)
-        .task {
-            isLoadingPermissions = true
-            appPermissions = await store.listAppPermissions(packageName: app.packageName, on: target)
-            isLoadingPermissions = false
-        }
-    }
-
-    private func startPerfSampling() {
+    func startPerfSampling() {
         stopPerfSampling()
         let pkg = perfPackageName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pkg.isEmpty else { return }
@@ -1038,19 +245,19 @@ struct ADBDebugSheet: View {
         }
     }
 
-    private func stopPerfSampling() {
+    func stopPerfSampling() {
         perfTask?.cancel()
         perfTask = nil
         isSamplingPerf = false
     }
 
-    private func reloadFiles() async {
+    func reloadFiles() async {
         isLoadingFiles = true
         remoteFiles = await store.listRemoteFiles(at: currentRemotePath, on: target)
         isLoadingFiles = false
     }
 
-    private func reloadApps() async {
+    func reloadApps() async {
         isLoadingApps = true
         if let res = await store.runADB(serial: target.serial, arguments: ["shell", "pm", "list", "packages", "-3"], logCommand: false),
            res.exitCode == 0 {
@@ -1066,7 +273,7 @@ struct ADBDebugSheet: View {
         isLoadingApps = false
     }
 
-    private func startLogcat(pid: String? = nil) {
+    func startLogcat(pid: String? = nil) {
         stopLogcat()
         isStreamingLogcat = true
         logcatProcess = store.startLogcat(for: target.serial, level: logcatLevel, pid: pid) { line in
@@ -1077,7 +284,7 @@ struct ADBDebugSheet: View {
         }
     }
 
-    private func stopLogcat() {
+    func stopLogcat() {
         if let proc = logcatProcess, proc.isRunning {
             proc.terminate()
         }
@@ -1085,7 +292,7 @@ struct ADBDebugSheet: View {
         isStreamingLogcat = false
     }
 
-    private func pickFileAndPush(to directory: String) {
+    func pickFileAndPush(to directory: String) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -1098,7 +305,7 @@ struct ADBDebugSheet: View {
         }
     }
 
-    private func pickCertAndPush() {
+    func pickCertAndPush() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [
             UTType(filenameExtension: "pem"),
