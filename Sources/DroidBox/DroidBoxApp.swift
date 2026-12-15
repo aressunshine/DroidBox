@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         didSet { flushPendingURLs() }
     }
     private var pendingURLs: [URL] = []
+    var openMainWindowHandler: (@MainActor () -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.regular)
@@ -42,6 +43,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let hasVisibleMain = sender.windows.contains {
+            $0.isVisible && $0.title == "DroidBox" && $0.canBecomeMain
+        }
+        if !hasVisibleMain {
+            if let existing = sender.windows.first(where: { $0.title == "DroidBox" && $0.canBecomeMain }) {
+                existing.makeKeyAndOrderFront(nil)
+            } else {
+                Task { @MainActor in
+                    openMainWindowHandler?()
+                }
+            }
+            sender.activate(ignoringOtherApps: true)
+        }
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         store?.terminateManagedProcessesIfNeeded()
     }
@@ -54,14 +72,7 @@ struct DroidBoxApp: App {
 
     var body: some Scene {
         Window("DroidBox", id: "main") {
-            ContentView(store: store)
-                .frame(minWidth: 820, minHeight: 560)
-                .onAppear {
-                    appDelegate.store = store
-                    DispatchQueue.main.async {
-                        store.applyNSAppearance()
-                    }
-                }
+            MainWindowRoot(store: store, appDelegate: appDelegate)
         }
         .windowStyle(.titleBar)
         .defaultSize(width: 960, height: 640)
@@ -88,5 +99,25 @@ struct DroidBoxApp: App {
             }
         }
         .defaultSize(width: 720, height: 540)
+    }
+}
+
+private struct MainWindowRoot: View {
+    @Environment(\.openWindow) private var openWindow
+    let store: DroidBoxStore
+    let appDelegate: AppDelegate
+
+    var body: some View {
+        ContentView(store: store)
+            .frame(minWidth: 820, minHeight: 560)
+            .onAppear {
+                appDelegate.store = store
+                appDelegate.openMainWindowHandler = { [openWindow] in
+                    openWindow(id: "main")
+                }
+                DispatchQueue.main.async {
+                    store.applyNSAppearance()
+                }
+            }
     }
 }
