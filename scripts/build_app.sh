@@ -67,11 +67,6 @@ if [ -f "$ROOT_DIR/Resources/AppIcon.icns" ]; then
     cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
-if command -v xcrun >/dev/null 2>&1 && xcrun -f vtool >/dev/null 2>&1; then
-    echo "Aligning Mach-O build version to macos 14.0 (sdk 14.0)..."
-    xcrun vtool -set-build-version macos 14.0 14.0 -replace -output "$MACOS_DIR/DroidBox" "$MACOS_DIR/DroidBox"
-fi
-
 if command -v codesign >/dev/null 2>&1; then
     echo "Signing $APP_DIR (identity: $SIGN_IDENTITY)..."
     CODESIGN_ARGS=(--force --deep --sign "$SIGN_IDENTITY" --entitlements "$ROOT_DIR/Resources/DroidBox.entitlements")

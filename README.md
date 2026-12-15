@@ -4,6 +4,8 @@
 
 ## 快速安装（推荐）
 
+- **系统要求**：macOS 26+（提供 Apple Silicon 与 Intel 通用安装包）。
+
 ### Homebrew Cask（免 Gatekeeper 拦截弹窗）
 ```zsh
 brew tap aressunshine/droidbox https://github.com/aressunshine/DroidBox
@@ -45,7 +47,7 @@ xattr -cr /Applications/DroidBox.app
 
 ## 开发与构建
 
-- 系统要求：macOS 14.0+、Swift 5.10+
+- 系统要求：macOS 26+、Swift 5.10+
 
 ```bash
 # 调试构建与运行
@@ -88,6 +90,7 @@ open "droidbox://connect?host=192.168.1.20:5555"
 - **Emulator & Physical Device Management**: Create, clone, edit hardware/launch configs, manage snapshots, pair/connect wireless ADB devices, and batch-install APKs.
 - **Built-in ADB Debug Suite**: File browser, app manager (version, clear data, force-stop, export APK, uninstall), live Logcat, screen recording, screenshots, bugreport export, scene presets, and dynamic HTTP proxy.
 - **Themes & Languages**: Supports Light / Dark / System appearance and Chinese / English / System language switching.
+- **Requirements**: macOS 26+ (Universal binary for Apple Silicon & Intel).
 
 ## 项目结构
 
