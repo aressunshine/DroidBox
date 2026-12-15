@@ -10,12 +10,20 @@ let package = Package(
         .executable(
             name: "DroidBox",
             targets: ["DroidBox"]
+        ),
+        .executable(
+            name: "droidbox-mcp",
+            targets: ["DroidBoxMCP"]
         )
     ],
     targets: [
         .executableTarget(
             name: "DroidBox",
             path: "Sources/DroidBox"
+        ),
+        .executableTarget(
+            name: "DroidBoxMCP",
+            path: "Sources/DroidBoxMCP"
         ),
         .testTarget(
             name: "DroidBoxTests",

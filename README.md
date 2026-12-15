@@ -82,6 +82,20 @@ open "droidbox://install?path=/path/to/app.apk"
 open "droidbox://connect?host=192.168.1.20:5555"
 ```
 
+## 本地 MCP Server（AI Agent 联动）
+
+安装包内置了 stdio MCP Server（`/Applications/DroidBox.app/Contents/MacOS/droidbox-mcp`），可直接接入 Antigravity / Cursor / Claude Code，提供 `list_devices`、`start_avd`、`stop_avd`、`install_apk`、`take_screenshot`、`capture_ui_tree`、`tap`、`input_text`、`read_logcat` 工具：
+
+```json
+{
+  "mcpServers": {
+    "droidbox": {
+      "command": "/Applications/DroidBox.app/Contents/MacOS/droidbox-mcp"
+    }
+  }
+}
+```
+
 ## English Summary
 
 **DroidBox** is a lightweight native macOS SwiftUI manager for Android emulators and physical ADB devices—no Android Studio required.

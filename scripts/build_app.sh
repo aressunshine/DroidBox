@@ -59,6 +59,11 @@ BIN_PATH="$BIN_DIR/DroidBox"
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/DroidBox"
+if [ -f "$BIN_DIR/droidbox-mcp" ]; then
+    cp "$BIN_DIR/droidbox-mcp" "$MACOS_DIR/droidbox-mcp"
+elif [ -f "$BIN_DIR/DroidBoxMCP" ]; then
+    cp "$BIN_DIR/DroidBoxMCP" "$MACOS_DIR/droidbox-mcp"
+fi
 cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $RESOLVED_VERSION" "$CONTENTS_DIR/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $RESOLVED_BUILD" "$CONTENTS_DIR/Info.plist"
