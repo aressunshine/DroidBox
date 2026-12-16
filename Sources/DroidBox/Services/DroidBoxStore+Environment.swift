@@ -309,10 +309,11 @@ extension DroidBoxStore {
             ])
         }
 
+        let proxyArgs = envManager.sdkManagerProxyArguments()
         appendLog("$ sdkmanager --install \(packages.joined(separator: " "))")
         let res = try await runner.run(
             executablePath: sdkManager,
-            arguments: ["--sdk_root=\(currentSDKPath)"] + packages,
+            arguments: ["--sdk_root=\(currentSDKPath)"] + proxyArgs + packages,
             environment: env,
             autoAcceptLicenses: true
         ) { [weak self] line in
@@ -706,6 +707,15 @@ extension DroidBoxStore {
         showToast(L10n.pick(
             "已清理 \(selected.count) 项，释放 \(StorageBreakdown.format(freedBytes))",
             "Cleaned \(selected.count) item(s), freed \(StorageBreakdown.format(freedBytes))",
+            language: appLanguage
+        ))
+    }
+
+    func clearPartialDownloadCaches() {
+        let freed = envManager.clearPartialDownloads()
+        showToast(L10n.pick(
+            freed > 0 ? "已清理断点下载缓存 \(StorageBreakdown.format(freed))" : "暂无未完成的断点下载缓存",
+            freed > 0 ? "Cleared partial download cache (\(StorageBreakdown.format(freed)))" : "No partial download cache found",
             language: appLanguage
         ))
     }

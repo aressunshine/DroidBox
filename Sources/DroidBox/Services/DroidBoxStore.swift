@@ -65,6 +65,9 @@ final class DroidBoxStore {
     var cleanupCandidates: [DiskCleanupCandidate] = []
     var isScanningCleanup: Bool = false
     var isCleaningDisk: Bool = false
+    var downloadMirrorPreset: DownloadMirrorPreset = .direct
+    var downloadProxyURL: String = ""
+    var githubMirrorPrefix: String = ""
     var avdLaunchErrors: [String: String] = [:]
 
     let envManager = EnvironmentManager()
@@ -137,6 +140,33 @@ final class DroidBoxStore {
         if defaults.object(forKey: "DroidBox.showMenuBar") != nil {
             showMenuBarIcon = defaults.bool(forKey: "DroidBox.showMenuBar")
         }
+        if let rawPreset = defaults.string(forKey: "droidbox.downloadMirrorPreset"),
+           let preset = DownloadMirrorPreset(rawValue: rawPreset) {
+            downloadMirrorPreset = preset
+        }
+        if let savedProxy = defaults.string(forKey: "droidbox.downloadProxyURL") {
+            downloadProxyURL = savedProxy
+        }
+        if let savedGH = defaults.string(forKey: "droidbox.githubMirrorPrefix") {
+            githubMirrorPrefix = savedGH
+        }
+        syncDownloadConfigToEnvManager()
+    }
+
+    func syncDownloadConfigToEnvManager() {
+        envManager.downloadConfig = DownloadNetworkConfig(
+            mirrorPreset: downloadMirrorPreset,
+            proxyURL: downloadProxyURL,
+            githubMirrorPrefix: githubMirrorPrefix
+        )
+    }
+
+    func saveDownloadNetworkConfig() {
+        let defaults = UserDefaults.standard
+        defaults.set(downloadMirrorPreset.rawValue, forKey: "droidbox.downloadMirrorPreset")
+        defaults.set(downloadProxyURL, forKey: "droidbox.downloadProxyURL")
+        defaults.set(githubMirrorPrefix, forKey: "droidbox.githubMirrorPrefix")
+        syncDownloadConfigToEnvManager()
     }
 
     func setStorageMode(_ mode: SDKStorageMode) {

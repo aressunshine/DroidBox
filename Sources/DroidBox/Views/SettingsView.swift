@@ -10,6 +10,7 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 storageSection
+                networkAccelerationSection
                 diagnosticsSection
                 teamBundleSection
                 behaviorSection
@@ -21,6 +22,78 @@ struct SettingsView: View {
         .task {
             hvfSupported = await store.checkHVFSupport()
         }
+    }
+
+    private var networkAccelerationSection: some View {
+        let lang = store.appLanguage
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.pick("网络下载加速与断点续传", "Download Acceleration & Resume", language: lang))
+                        .font(.headline)
+                    Text(L10n.pick(
+                        "支持国内镜像源、下载代理与 HTTP Range 断点续传（失败重试自动续传）",
+                        "Supports mirror presets, HTTP download proxy, and HTTP Range resume",
+                        language: lang
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(L10n.pick("清理断点缓存", "Clear .part Cache", language: lang)) {
+                    store.clearPartialDownloadCaches()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Text(L10n.pick("下载镜像源:", "Mirror Source:", language: lang))
+                        .font(.caption.weight(.medium))
+                        .frame(width: 96, alignment: .leading)
+                    Picker("", selection: $store.downloadMirrorPreset) {
+                        ForEach(DownloadMirrorPreset.allCases) { preset in
+                            Text(preset.displayName).tag(preset)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 220)
+                    .onChange(of: store.downloadMirrorPreset) { _, _ in
+                        store.saveDownloadNetworkConfig()
+                    }
+                    Spacer()
+                }
+
+                HStack(spacing: 12) {
+                    Text(L10n.pick("HTTP 下载代理:", "HTTP Proxy:", language: lang))
+                        .font(.caption.weight(.medium))
+                        .frame(width: 96, alignment: .leading)
+                    TextField("http://127.0.0.1:7890", text: $store.downloadProxyURL)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: store.downloadProxyURL) { _, _ in
+                            store.saveDownloadNetworkConfig()
+                        }
+                }
+
+                HStack(spacing: 12) {
+                    Text(L10n.pick("GitHub 加速前缀:", "GitHub Mirror:", language: lang))
+                        .font(.caption.weight(.medium))
+                        .frame(width: 96, alignment: .leading)
+                    TextField(
+                        L10n.pick("可选，如 https://ghfast.top/（用于 scrcpy 等 GitHub 资源）", "Optional prefix e.g. https://ghfast.top/", language: lang),
+                        text: $store.githubMirrorPrefix
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: store.githubMirrorPrefix) { _, _ in
+                        store.saveDownloadNetworkConfig()
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
     }
 
     private var diagnosticsSection: some View {

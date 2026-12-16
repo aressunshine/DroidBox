@@ -14,6 +14,22 @@ final class EnvironmentManager: @unchecked Sendable {
     private var cachedHostJDK: (url: URL, major: Int)?
     private var hasCachedHostJDKScan = false
 
+    private let downloadConfigLock = NSLock()
+    private var _downloadConfig = DownloadNetworkConfig()
+
+    var downloadConfig: DownloadNetworkConfig {
+        get {
+            downloadConfigLock.lock()
+            defer { downloadConfigLock.unlock() }
+            return _downloadConfig
+        }
+        set {
+            downloadConfigLock.lock()
+            _downloadConfig = newValue
+            downloadConfigLock.unlock()
+        }
+    }
+
     init(appSupportRoot appSupportRootOverride: URL? = nil, hostJDKCandidates: [URL]? = nil) {
         let fm = FileManager.default
         let appSupport = appSupportRootOverride
@@ -247,7 +263,167 @@ final class EnvironmentManager: @unchecked Sendable {
         if let adb = adbPath(for: mode) {
             env["ADB"] = adb
         }
+        let cfg = downloadConfig
+        if let proxy = Self.parseProxyHostPort(cfg.proxyURL) {
+            let proxyString = "http://\(proxy.host):\(proxy.port)"
+            env["HTTP_PROXY"] = proxyString
+            env["HTTPS_PROXY"] = proxyString
+            env["http_proxy"] = proxyString
+            env["https_proxy"] = proxyString
+        }
         return env
+    }
+
+    static func parseProxyHostPort(_ raw: String) -> (host: String, port: Int)? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.contains("://") {
+            trimmed = "http://\(trimmed)"
+        }
+        guard let comps = URLComponents(string: trimmed),
+              let host = comps.host, !host.isEmpty,
+              let port = comps.port, port > 0 && port <= 65535 else {
+            return nil
+        }
+        return (host, port)
+    }
+
+    static func rewriteDownloadURL(_ url: URL, config: DownloadNetworkConfig) -> URL {
+        let abs = url.absoluteString
+        if config.mirrorPreset == .tuna,
+           abs.hasPrefix("https://dl.google.com/android/repository/") {
+            let rewritten = abs.replacingOccurrences(
+                of: "https://dl.google.com/android/repository/",
+                with: "https://mirrors.tuna.tsinghua.edu.cn/android/repository/"
+            )
+            if let mirrorURL = URL(string: rewritten) {
+                return mirrorURL
+            }
+        }
+        let ghPrefix = config.githubMirrorPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ghPrefix.isEmpty, url.host?.lowercased() == "github.com" {
+            let normalizedPrefix = ghPrefix.hasSuffix("/") ? ghPrefix : "\(ghPrefix)/"
+            if let mirrorURL = URL(string: "\(normalizedPrefix)\(abs)") {
+                return mirrorURL
+            }
+        }
+        return url
+    }
+
+    func sdkManagerProxyArguments() -> [String] {
+        guard let proxy = Self.parseProxyHostPort(downloadConfig.proxyURL) else { return [] }
+        return ["--proxy=http", "--proxy_host=\(proxy.host)", "--proxy_port=\(proxy.port)"]
+    }
+
+    func makeConfiguredURLSession() -> URLSession {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 3600
+        if let proxy = Self.parseProxyHostPort(downloadConfig.proxyURL) {
+            config.connectionProxyDictionary = [
+                kCFNetworkProxiesHTTPEnable as String: true,
+                kCFNetworkProxiesHTTPProxy as String: proxy.host,
+                kCFNetworkProxiesHTTPPort as String: proxy.port,
+                kCFNetworkProxiesHTTPSEnable as String: true,
+                kCFNetworkProxiesHTTPSProxy as String: proxy.host,
+                kCFNetworkProxiesHTTPSPort as String: proxy.port
+            ]
+        }
+        return URLSession(configuration: config)
+    }
+
+    func downloadFileWithResume(
+        from originalURL: URL,
+        cacheKey: String,
+        onStatus: @Sendable (String) -> Void
+    ) async throws -> URL {
+        let fm = FileManager.default
+        let targetURL = Self.rewriteDownloadURL(originalURL, config: downloadConfig)
+        let safeKey = cacheKey.replacingOccurrences(of: "/", with: "_")
+        let partURL = fm.temporaryDirectory.appendingPathComponent("droidbox-dl-\(safeKey).part")
+        let finalURL = fm.temporaryDirectory.appendingPathComponent("droidbox-dl-\(safeKey)-\(UUID().uuidString)")
+
+        let existingBytes: Int64 = (try? partURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        var request = URLRequest(url: targetURL)
+        if existingBytes > 0 {
+            request.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
+            onStatus("正在断点续传 \(targetURL.lastPathComponent) (已有 \(StorageBreakdown.format(existingBytes)))...")
+        } else {
+            onStatus("正在下载 \(targetURL.lastPathComponent)...")
+        }
+
+        let session = makeConfiguredURLSession()
+        let (bytesStream, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            if status == 416 {
+                // Range already satisfied or stale; restart fresh
+                try? fm.removeItem(at: partURL)
+            }
+            throw NSError(domain: "DroidBox", code: status, userInfo: [
+                NSLocalizedDescriptionKey: "下载失败 (HTTP \(status)): \(targetURL.lastPathComponent)"
+            ])
+        }
+
+        let isResume = (http.statusCode == 206 && existingBytes > 0)
+        if !isResume {
+            try Data().write(to: partURL, options: .atomic)
+        }
+
+        let expectedRemaining = http.expectedContentLength
+        let totalExpected = expectedRemaining > 0 ? (isResume ? existingBytes + expectedRemaining : expectedRemaining) : -1
+        var receivedBytes: Int64 = isResume ? existingBytes : 0
+        var lastReportedBytes = receivedBytes
+
+        let handle = try FileHandle(forWritingTo: partURL)
+        defer { try? handle.close() }
+        if isResume {
+            try handle.seekToEnd()
+        }
+
+        var buffer = Data()
+        buffer.reserveCapacity(262_144)
+        for try await byte in bytesStream {
+            try Task.checkCancellation()
+            buffer.append(byte)
+            if buffer.count >= 262_144 {
+                try handle.write(contentsOf: buffer)
+                receivedBytes += Int64(buffer.count)
+                buffer.removeAll(keepingCapacity: true)
+                if receivedBytes - lastReportedBytes >= 1_048_576 {
+                    lastReportedBytes = receivedBytes
+                    if totalExpected > 0 {
+                        let pct = Int(Double(receivedBytes) / Double(totalExpected) * 100)
+                        onStatus("正在下载 \(targetURL.lastPathComponent) (\(StorageBreakdown.format(receivedBytes)) / \(StorageBreakdown.format(totalExpected)) · \(pct)%)")
+                    } else {
+                        onStatus("正在下载 \(targetURL.lastPathComponent) (\(StorageBreakdown.format(receivedBytes)))")
+                    }
+                }
+            }
+        }
+        if !buffer.isEmpty {
+            try handle.write(contentsOf: buffer)
+        }
+
+        if fm.fileExists(atPath: finalURL.path) {
+            try fm.removeItem(at: finalURL)
+        }
+        try fm.moveItem(at: partURL, to: finalURL)
+        return finalURL
+    }
+
+    func clearPartialDownloads() -> Int64 {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        let entries = (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        var freed: Int64 = 0
+        for entry in entries where entry.lastPathComponent.hasPrefix("droidbox-dl-") && entry.pathExtension == "part" {
+            let size = (try? entry.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+            if (try? fm.removeItem(at: entry)) != nil {
+                freed += size
+            }
+        }
+        return freed
     }
 
     func inspectStatus(for mode: SDKStorageMode) async -> EnvironmentStatus {
@@ -364,8 +540,8 @@ final class EnvironmentManager: @unchecked Sendable {
         // Dynamically resolve the latest commandlinetools-mac-*_latest.zip from Google's repository XML
         onStatus("正在查询最新版 Android Command-line Tools...")
         let downloadURL = await resolveLatestCmdlineToolsURL()
-        onStatus("正在下载 \(downloadURL.lastPathComponent)...")
-        let (tempZip, _) = try await URLSession.shared.download(from: downloadURL)
+        let tempZip = try await downloadFileWithResume(from: downloadURL, cacheKey: downloadURL.lastPathComponent, onStatus: onStatus)
+        defer { try? fm.removeItem(at: tempZip) }
 
         let stagingDir = fm.temporaryDirectory.appendingPathComponent("droidbox-cmdline-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
@@ -399,8 +575,9 @@ final class EnvironmentManager: @unchecked Sendable {
         #endif
         let fallback = URL(string: "https://dl.google.com/android/repository/commandlinetools-\(archToken)-17093898_latest.zip")!
 
-        guard let repoURL = URL(string: "https://dl.google.com/android/repository/repository2-3.xml"),
-              let (data, _) = try? await URLSession.shared.data(from: repoURL),
+        let rawRepoURL = URL(string: "https://dl.google.com/android/repository/repository2-3.xml")!
+        let repoURL = Self.rewriteDownloadURL(rawRepoURL, config: downloadConfig)
+        guard let (data, _) = try? await makeConfiguredURLSession().data(from: repoURL),
               let xml = String(data: data, encoding: .utf8) else {
             return fallback
         }
@@ -468,8 +645,8 @@ final class EnvironmentManager: @unchecked Sendable {
         #endif
 
         let url = URL(string: "https://api.adoptium.net/v3/binary/latest/\(majorVersion)/ga/mac/\(arch)/jdk/hotspot/normal/eclipse")!
-        onStatus("正在下载 Eclipse Temurin JDK \(majorVersion) (\(arch))...")
-        let (tempTarGz, _) = try await URLSession.shared.download(from: url)
+        let tempTarGz = try await downloadFileWithResume(from: url, cacheKey: "temurin-jdk-\(majorVersion)-\(arch).tar.gz", onStatus: onStatus)
+        defer { try? fm.removeItem(at: tempTarGz) }
 
         if fm.fileExists(atPath: isolatedJDKURL.path) {
             try fm.removeItem(at: isolatedJDKURL)
@@ -546,7 +723,7 @@ final class EnvironmentManager: @unchecked Sendable {
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("DroidBox", forHTTPHeaderField: "User-Agent")
 
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, _) = try await makeConfiguredURLSession().data(for: req)
         #if arch(arm64)
         let isArm64 = true
         #else
@@ -559,8 +736,8 @@ final class EnvironmentManager: @unchecked Sendable {
             ])
         }
 
-        onStatus("正在下载 \(assetURL.lastPathComponent)...")
-        let (tempTarGz, _) = try await URLSession.shared.download(from: assetURL)
+        let tempTarGz = try await downloadFileWithResume(from: assetURL, cacheKey: assetURL.lastPathComponent, onStatus: onStatus)
+        defer { try? fm.removeItem(at: tempTarGz) }
 
         let stagingDir = fm.temporaryDirectory.appendingPathComponent("droidbox-scrcpy-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)

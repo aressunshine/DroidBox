@@ -329,6 +329,28 @@ struct StorageBreakdown: Equatable {
     }
 }
 
+enum DownloadMirrorPreset: String, CaseIterable, Identifiable, Codable {
+    case direct
+    case tuna
+    case custom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .direct: return L10n.pick("直连官方源", "Direct Official")
+        case .tuna: return L10n.pick("清华 TUNA 镜像 (SDK)", "Tsinghua TUNA Mirror (SDK)")
+        case .custom: return L10n.pick("自定义代理 / 镜像", "Custom Proxy / Mirror")
+        }
+    }
+}
+
+struct DownloadNetworkConfig: Equatable, Sendable {
+    var mirrorPreset: DownloadMirrorPreset = .direct
+    var proxyURL: String = ""
+    var githubMirrorPrefix: String = ""
+}
+
 enum DiskCleanupKind: String, Codable, Equatable {
     case unusedSystemImage
     case avdCacheAndTemp

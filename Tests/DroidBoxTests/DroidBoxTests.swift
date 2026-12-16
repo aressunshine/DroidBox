@@ -1127,4 +1127,36 @@ final class DroidBoxStoreMockTests: XCTestCase {
         XCTAssertTrue(candidates.contains { $0.kind == .avdCacheAndTemp && $0.sizeBytes == 512 })
         XCTAssertTrue(candidates.contains { $0.kind == .avdSnapshots && $0.isSelected == false && $0.sizeBytes == 256 })
     }
+
+    func testDownloadAccelerationURLRewriteAndProxyParsing() {
+        let p1 = EnvironmentManager.parseProxyHostPort("http://127.0.0.1:7890")
+        XCTAssertEqual(p1?.host, "127.0.0.1")
+        XCTAssertEqual(p1?.port, 7890)
+
+        let p2 = EnvironmentManager.parseProxyHostPort("127.0.0.1:8888")
+        XCTAssertEqual(p2?.host, "127.0.0.1")
+        XCTAssertEqual(p2?.port, 8888)
+        XCTAssertNil(EnvironmentManager.parseProxyHostPort("invalid"))
+
+        let tunaConfig = DownloadNetworkConfig(
+            mirrorPreset: .tuna,
+            proxyURL: "http://127.0.0.1:7890",
+            githubMirrorPrefix: "https://ghfast.top"
+        )
+        let googleURL = URL(string: "https://dl.google.com/android/repository/commandlinetools-mac-123_latest.zip")!
+        XCTAssertEqual(
+            EnvironmentManager.rewriteDownloadURL(googleURL, config: tunaConfig).absoluteString,
+            "https://mirrors.tuna.tsinghua.edu.cn/android/repository/commandlinetools-mac-123_latest.zip"
+        )
+
+        let ghURL = URL(string: "https://github.com/Genymobile/scrcpy/releases/download/v3.1/scrcpy-macos-aarch64-v3.1.tar.gz")!
+        XCTAssertEqual(
+            EnvironmentManager.rewriteDownloadURL(ghURL, config: tunaConfig).absoluteString,
+            "https://ghfast.top/https://github.com/Genymobile/scrcpy/releases/download/v3.1/scrcpy-macos-aarch64-v3.1.tar.gz"
+        )
+
+        let envMgr = EnvironmentManager()
+        envMgr.downloadConfig = tunaConfig
+        XCTAssertEqual(envMgr.sdkManagerProxyArguments(), ["--proxy=http", "--proxy_host=127.0.0.1", "--proxy_port=7890"])
+    }
 }
