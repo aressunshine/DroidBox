@@ -560,22 +560,30 @@ extension DroidBoxStore {
     }
 
     func takeScreenshot(of target: ADBTarget) async {
-        guard let adbPath = envManager.adbPath(for: storageMode) else { return }
+        if let outFile = await takeScreenshotFile(of: target) {
+            showToast(L10n.pick("截图已保存: \(outFile.lastPathComponent)", "Saved screenshot: \(outFile.lastPathComponent)", language: appLanguage))
+        } else {
+            showToast(L10n.pick("截屏失败", "Screenshot failed", language: appLanguage))
+        }
+    }
+
+    /// Captures a PNG screenshot on `target` and returns its saved file URL on success.
+    func takeScreenshotFile(of target: ADBTarget, filePrefix: String = "DroidBox") async -> URL? {
+        guard let adbPath = envManager.adbPath(for: storageMode) else { return nil }
         let outDir = outputDirectoryURL()
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         let safeName = target.displayName.replacingOccurrences(of: " ", with: "_")
-        let outFile = outDir.appendingPathComponent("DroidBox_\(safeName)_\(formatter.string(from: Date())).png")
+        let outFile = outDir.appendingPathComponent("\(filePrefix)_\(safeName)_\(formatter.string(from: Date())).png")
 
         let env = envManager.buildEnvironment(for: storageMode)
         appendLog("$ adb -s \(target.serial) exec-out screencap -p > \(outFile.path)")
         let shellCmd = "\"\(adbPath)\" -s \(target.serial) exec-out screencap -p > \"\(outFile.path)\""
         if let res = try? await runner.run(executablePath: "/bin/zsh", arguments: ["-c", shellCmd], environment: env),
            res.exitCode == 0 {
-            showToast(L10n.pick("截图已保存: \(outFile.lastPathComponent)", "Saved screenshot: \(outFile.lastPathComponent)", language: appLanguage))
-        } else {
-            showToast("截屏失败")
+            return outFile
         }
+        return nil
     }
 
     func toggleScreenRecord(for target: ADBTarget) async {

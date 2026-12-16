@@ -160,6 +160,16 @@ struct ContentView: View {
                                             .background(Color.green.opacity(0.15), in: Capsule())
                                             .foregroundStyle(.green)
                                     }
+                                } else if tab == .matrix {
+                                    let onlineCount = store.onlineADBTargets.count
+                                    if onlineCount > 0 {
+                                        Text(L10n.pick("\(onlineCount) 在线", "\(onlineCount) online", language: store.appLanguage))
+                                            .font(.caption2.weight(.medium))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                            .foregroundStyle(Color.accentColor)
+                                    }
                                 } else if tab == .images {
                                     let installed = store.systemImages.filter(\.isInstalled).count
                                     Text(L10n.pick("\(installed) 已装", "\(installed) installed", language: store.appLanguage))
@@ -285,6 +295,8 @@ struct ContentView: View {
         switch store.selectedTab {
         case .emulators:
             EmulatorsView(store: store)
+        case .matrix:
+            DeviceMatrixView(store: store)
         case .images:
             SystemImagesView(store: store)
         case .settings:

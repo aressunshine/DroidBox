@@ -1187,4 +1187,37 @@ final class DroidBoxStoreMockTests: XCTestCase {
         let parsed = AIDiagnosticsService.parseChatResponse(data: respJSON)
         XCTAssertEqual(parsed, "1. Root Cause: NullPointerException in MainActivity.")
     }
+
+    func testRunDeviceMatrixConcurrentExecution() async {
+        let mock = MockCLIRunner()
+        let store = DroidBoxStore(runner: mock, startPolling: false)
+        let targets = [
+            ADBTarget(serial: "emulator-5554", displayName: "Pixel_8", isEmulator: true),
+            ADBTarget(serial: "emulator-5556", displayName: "Pixel_Fold", isEmulator: true)
+        ]
+        let workflow = AutomationWorkflow(
+            name: "Smoke",
+            steps: [AutomationWorkflowStep(kind: .setDarkMode, value: "true")]
+        )
+
+        await store.runDeviceMatrix(
+            targets: targets,
+            apkURL: nil,
+            workflow: workflow,
+            packageName: "com.example.app",
+            captureScreenshot: false
+        )
+
+        XCTAssertFalse(store.isRunningMatrix)
+        XCTAssertEqual(store.matrixResults.count, 2)
+        for item in store.matrixResults {
+            XCTAssertEqual(item.status, .completed)
+            XCTAssertEqual(item.workflowSucceeded, true)
+            XCTAssertNotNil(item.performance)
+            XCTAssertNotNil(item.durationSeconds)
+        }
+
+        store.clearMatrixResults()
+        XCTAssertTrue(store.matrixResults.isEmpty)
+    }
 }

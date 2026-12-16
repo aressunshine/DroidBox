@@ -2,6 +2,7 @@ import Foundation
 
 enum SidebarTab: String, CaseIterable, Identifiable {
     case emulators = "模拟器"
+    case matrix = "设备矩阵"
     case images = "系统镜像"
     case settings = "设置"
 
@@ -10,6 +11,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     var localizedTitle: String {
         switch self {
         case .emulators: return L10n.pick("模拟器", "Emulators")
+        case .matrix: return L10n.pick("设备矩阵", "Device Matrix")
         case .images: return L10n.pick("系统镜像", "System Images")
         case .settings: return L10n.pick("设置", "Settings")
         }
@@ -18,6 +20,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .emulators: return "iphone"
+        case .matrix: return "square.grid.2x2"
         case .images: return "shippingbox"
         case .settings: return "gearshape"
         }
@@ -687,5 +690,36 @@ private final class UIHierarchyXMLParserDelegate: NSObject, XMLParserDelegate {
         if elementName == "node", depth > 0 {
             depth -= 1
         }
+    }
+}
+
+enum MatrixRunStatus: Equatable {
+    case idle
+    case running(String)
+    case completed
+    case failed(String)
+
+    var isFinished: Bool {
+        switch self {
+        case .completed, .failed: return true
+        case .idle, .running: return false
+        }
+    }
+}
+
+struct MatrixDeviceResult: Identifiable, Equatable {
+    let id: String
+    let target: ADBTarget
+    var status: MatrixRunStatus = .idle
+    var installSucceeded: Bool? = nil
+    var workflowSucceeded: Bool? = nil
+    var screenshotPath: String? = nil
+    var performance: AppPerformanceSnapshot? = nil
+    var durationSeconds: Double? = nil
+    var errorMessage: String? = nil
+
+    init(target: ADBTarget) {
+        self.id = target.serial
+        self.target = target
     }
 }

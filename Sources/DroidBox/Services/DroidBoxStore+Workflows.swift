@@ -92,11 +92,44 @@ extension DroidBoxStore {
     }
 
     func loadAutomationWorkflows() -> [AutomationWorkflow] {
-        guard let data = UserDefaults.standard.data(forKey: "droidbox.automationWorkflows"),
-              let list = try? JSONDecoder().decode([AutomationWorkflow].self, from: data) else {
+        guard let data = UserDefaults.standard.data(forKey: "droidbox.automationWorkflows") else {
+            let defaults = Self.defaultAutomationWorkflows(language: appLanguage)
+            saveAutomationWorkflows(defaults)
+            return defaults
+        }
+        guard let list = try? JSONDecoder().decode([AutomationWorkflow].self, from: data) else {
             return []
         }
         return list
+    }
+
+    private static func defaultAutomationWorkflows(language: AppLanguage) -> [AutomationWorkflow] {
+        [
+            AutomationWorkflow(
+                name: L10n.pick("深色模式对比截屏", "Dark Mode Screenshot", language: language),
+                steps: [
+                    AutomationWorkflowStep(kind: .setDarkMode, value: "true"),
+                    AutomationWorkflowStep(kind: .waitSeconds, value: "1"),
+                    AutomationWorkflowStep(kind: .takeScreenshot)
+                ]
+            ),
+            AutomationWorkflow(
+                name: L10n.pick("浅色模式对比截屏", "Light Mode Screenshot", language: language),
+                steps: [
+                    AutomationWorkflowStep(kind: .setDarkMode, value: "false"),
+                    AutomationWorkflowStep(kind: .waitSeconds, value: "1"),
+                    AutomationWorkflowStep(kind: .takeScreenshot)
+                ]
+            ),
+            AutomationWorkflow(
+                name: L10n.pick("打开系统设置并截屏", "Open Settings & Screenshot", language: language),
+                steps: [
+                    AutomationWorkflowStep(kind: .shellCommand, value: "am start -a android.settings.SETTINGS"),
+                    AutomationWorkflowStep(kind: .waitSeconds, value: "2"),
+                    AutomationWorkflowStep(kind: .takeScreenshot)
+                ]
+            )
+        ]
     }
 
     func saveAutomationWorkflows(_ workflows: [AutomationWorkflow]) {
@@ -105,9 +138,15 @@ extension DroidBoxStore {
         }
     }
 
-    func runAutomationWorkflow(_ workflow: AutomationWorkflow, on target: ADBTarget) async {
+    func runAutomationWorkflow(
+        _ workflow: AutomationWorkflow,
+        on target: ADBTarget,
+        showCompletionToast: Bool = true,
+        onStep: ((Int, Int, AutomationWorkflowStep) -> Void)? = nil
+    ) async {
         appendLog("$ 运行自动化流水线「\(workflow.name)」(\(workflow.steps.count) 步) -> \(target.displayName)")
-        for step in workflow.steps {
+        for (index, step) in workflow.steps.enumerated() {
+            onStep?(index + 1, workflow.steps.count, step)
             switch step.kind {
             case .clearData:
                 let pkg = step.value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -160,7 +199,9 @@ extension DroidBoxStore {
                 }
             }
         }
-        showToast(L10n.pick("已完成流水线「\(workflow.name)」", "Completed workflow \"\(workflow.name)\"", language: appLanguage))
+        if showCompletionToast {
+            showToast(L10n.pick("已完成流水线「\(workflow.name)」", "Completed workflow \"\(workflow.name)\"", language: appLanguage))
+        }
     }
 
     func setMenuBarFavoritesOnly(_ value: Bool) {

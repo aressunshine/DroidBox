@@ -74,6 +74,13 @@ final class DroidBoxStore {
     var isAnalyzingWithAI: Bool = false
     var showAIDiagnosisSheet: Bool = false
     var avdLaunchErrors: [String: String] = [:]
+    var matrixResults: [MatrixDeviceResult] = []
+    var isRunningMatrix: Bool = false
+    var matrixProgressSummary: String = ""
+
+    var onlineADBTargets: [ADBTarget] {
+        avds.compactMap(\.adbTarget) + physicalDevices.map(\.adbTarget)
+    }
 
     let envManager = EnvironmentManager()
     let runner: any CLIRunning
