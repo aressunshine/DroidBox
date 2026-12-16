@@ -719,4 +719,35 @@ extension DroidBoxStore {
             language: appLanguage
         ))
     }
+
+    func analyzeWithAI(title: String, logs: String, context: String = "") async {
+        aiDiagnosisTitle = title
+        aiDiagnosisResult = ""
+        showAIDiagnosisSheet = true
+
+        guard aiConfig.isConfigured else {
+            aiDiagnosisResult = L10n.pick(
+                "尚未配置 AI 模型参数，请点击右下角「去设置」填写 Endpoint、Model 与 API Key。",
+                "AI config is incomplete. Open Settings to configure Endpoint, Model, and API Key.",
+                language: appLanguage
+            )
+            return
+        }
+
+        isAnalyzingWithAI = true
+        defer { isAnalyzingWithAI = false }
+
+        do {
+            let session = envManager.makeConfiguredURLSession()
+            aiDiagnosisResult = try await AIDiagnosticsService.analyzeCrash(
+                config: aiConfig,
+                title: title,
+                logs: logs,
+                context: context,
+                session: session
+            )
+        } catch {
+            aiDiagnosisResult = error.localizedDescription
+        }
+    }
 }

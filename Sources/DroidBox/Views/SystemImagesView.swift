@@ -39,24 +39,17 @@ struct SystemImagesView: View {
                         }
                     }
 
-                    HStack(spacing: 12) {
-                        Picker("Form", selection: $selectedFormFactor) {
-                            ForEach(ImageFormFactor.allCases) { factor in
-                                Text(factor.localizedTitle).tag(factor)
-                            }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            formFactorPicker
+                            Spacer(minLength: 12)
+                            tagSegmentedPicker
                         }
-                        .pickerStyle(.menu)
-                        .frame(width: 170)
 
-                        Spacer()
-
-                        Picker("Tag", selection: $selectedTag) {
-                            ForEach(ImageTag.allCases) { tag in
-                                Text(tag.localizedTitle).tag(tag)
-                            }
+                        VStack(alignment: .leading, spacing: 10) {
+                            formFactorPicker
+                            tagSegmentedPicker
                         }
-                        .pickerStyle(.segmented)
-                        .frame(width: 340)
                     }
                 }
                 .padding(14)
@@ -76,6 +69,27 @@ struct SystemImagesView: View {
             .padding(22)
         }
         .navigationTitle(L10n.pick("系统镜像", "System Images", language: store.appLanguage))
+    }
+
+    private var formFactorPicker: some View {
+        Picker(L10n.pick("形态", "Form", language: store.appLanguage), selection: $selectedFormFactor) {
+            ForEach(ImageFormFactor.allCases) { factor in
+                Text(factor.localizedTitle).tag(factor)
+            }
+        }
+        .pickerStyle(.menu)
+        .frame(width: 170, alignment: .leading)
+    }
+
+    private var tagSegmentedPicker: some View {
+        Picker("Tag", selection: $selectedTag) {
+            ForEach(ImageTag.allCases) { tag in
+                Text(tag.localizedTitle).tag(tag)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var missingCLIBanner: some View {

@@ -68,6 +68,11 @@ final class DroidBoxStore {
     var downloadMirrorPreset: DownloadMirrorPreset = .direct
     var downloadProxyURL: String = ""
     var githubMirrorPrefix: String = ""
+    var aiConfig: AIConfig = AIDiagnosticsService.loadAIConfig()
+    var aiDiagnosisTitle: String = ""
+    var aiDiagnosisResult: String = ""
+    var isAnalyzingWithAI: Bool = false
+    var showAIDiagnosisSheet: Bool = false
     var avdLaunchErrors: [String: String] = [:]
 
     let envManager = EnvironmentManager()
@@ -167,6 +172,10 @@ final class DroidBoxStore {
         defaults.set(downloadProxyURL, forKey: "droidbox.downloadProxyURL")
         defaults.set(githubMirrorPrefix, forKey: "droidbox.githubMirrorPrefix")
         syncDownloadConfigToEnvManager()
+    }
+
+    func saveAIConfig() {
+        AIDiagnosticsService.saveAIConfig(aiConfig)
     }
 
     func setStorageMode(_ mode: SDKStorageMode) {

@@ -181,6 +181,25 @@ struct LogcatDebugView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(filteredEntries.isEmpty)
+
+                Button {
+                    let crashLines = filteredEntries.filter { $0.isCrashHighlight || $0.isErrorOrFatal }
+                    let source = crashLines.isEmpty ? Array(filteredEntries.suffix(80)) : Array(crashLines.suffix(80))
+                    let text = source.map(\.rawLine).joined(separator: "\n")
+                    Task {
+                        await store.analyzeWithAI(
+                            title: L10n.pick("Logcat 崩溃/异常分析", "Logcat Crash Analysis", language: lang),
+                            logs: text,
+                            context: "Device: \(target.displayName) (\(target.serial))"
+                        )
+                    }
+                } label: {
+                    Label(L10n.pick("AI 诊断", "AI Diagnose", language: lang), systemImage: "sparkles")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+                .controlSize(.small)
+                .disabled(filteredEntries.isEmpty)
             }
 
             ScrollViewReader { proxy in

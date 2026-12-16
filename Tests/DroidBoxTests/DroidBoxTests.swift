@@ -1159,4 +1159,32 @@ final class DroidBoxStoreMockTests: XCTestCase {
         envMgr.downloadConfig = tunaConfig
         XCTAssertEqual(envMgr.sdkManagerProxyArguments(), ["--proxy=http", "--proxy_host=127.0.0.1", "--proxy_port=7890"])
     }
+
+    func testAIDiagnosticsRequestAndResponseParsing() throws {
+        let req = AIDiagnosticsService.buildChatRequest(
+            endpoint: "https://api.deepseek.com/v1/chat/completions",
+            model: "deepseek-chat",
+            apiKey: "sk-test-123",
+            prompt: "FATAL EXCEPTION: NullPointerException"
+        )
+        XCTAssertNotNil(req)
+        XCTAssertEqual(req?.httpMethod, "POST")
+        XCTAssertEqual(req?.value(forHTTPHeaderField: "Authorization"), "Bearer sk-test-123")
+        XCTAssertEqual(req?.value(forHTTPHeaderField: "Content-Type"), "application/json")
+
+        let respJSON = """
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "1. Root Cause: NullPointerException in MainActivity."
+              }
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        let parsed = AIDiagnosticsService.parseChatResponse(data: respJSON)
+        XCTAssertEqual(parsed, "1. Root Cause: NullPointerException in MainActivity.")
+    }
 }

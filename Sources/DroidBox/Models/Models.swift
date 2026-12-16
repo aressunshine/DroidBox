@@ -351,6 +351,17 @@ struct DownloadNetworkConfig: Equatable, Sendable {
     var githubMirrorPrefix: String = ""
 }
 
+struct AIConfig: Codable, Equatable, Sendable {
+    var endpoint: String = "https://api.openai.com/v1/chat/completions"
+    var model: String = "gpt-4o-mini"
+    var apiKey: String = ""
+
+    var isConfigured: Bool {
+        !endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 enum DiskCleanupKind: String, Codable, Equatable {
     case unusedSystemImage
     case avdCacheAndTemp

@@ -5,12 +5,34 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @Bindable var store: DroidBoxStore
     @State private var hvfSupported: Bool? = nil
+    @State private var useCustomAIModel: Bool = false
+
+    private static let customAIModelSentinel = "__custom__"
+    private static let presetAIModels: [(id: String, label: String, endpoint: String)] = [
+        ("gpt-4o-mini", "OpenAI · gpt-4o-mini", "https://api.openai.com/v1/chat/completions"),
+        ("gpt-4o", "OpenAI · gpt-4o", "https://api.openai.com/v1/chat/completions"),
+        ("gpt-4.1-mini", "OpenAI · gpt-4.1-mini", "https://api.openai.com/v1/chat/completions"),
+        ("o4-mini", "OpenAI · o4-mini", "https://api.openai.com/v1/chat/completions"),
+        ("deepseek-chat", "DeepSeek · deepseek-chat", "https://api.deepseek.com/v1/chat/completions"),
+        ("deepseek-reasoner", "DeepSeek · deepseek-reasoner", "https://api.deepseek.com/v1/chat/completions"),
+        ("gemini-2.5-flash", "Gemini · gemini-2.5-flash", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+        ("gemini-2.5-pro", "Gemini · gemini-2.5-pro", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+        ("qwen-plus", "通义千问 · qwen-plus", "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"),
+        ("qwen-turbo", "通义千问 · qwen-turbo", "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"),
+        ("qwen2.5-coder:7b", "Ollama · qwen2.5-coder:7b", "http://127.0.0.1:11434/v1/chat/completions"),
+        ("claude-3-7-sonnet-latest", "Claude · claude-3-7-sonnet-latest", "https://api.anthropic.com/v1/chat/completions"),
+        ("claude-3-5-haiku-latest", "Claude · claude-3-5-haiku-latest", "https://api.anthropic.com/v1/chat/completions"),
+        ("llama3.2", "Ollama · llama3.2", "http://127.0.0.1:11434/v1/chat/completions"),
+        ("deepseek-r1:8b", "Ollama · deepseek-r1:8b", "http://127.0.0.1:11434/v1/chat/completions")
+    ]
+    private static let presetEndpoints: Set<String> = Set(presetAIModels.map(\.endpoint))
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 storageSection
                 networkAccelerationSection
+                aiDiagnosticsSection
                 diagnosticsSection
                 teamBundleSection
                 behaviorSection
@@ -88,6 +110,101 @@ struct SettingsView: View {
                     .onChange(of: store.githubMirrorPrefix) { _, _ in
                         store.saveDownloadNetworkConfig()
                     }
+                }
+            }
+        }
+        .padding(18)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
+    }
+
+    private var aiDiagnosticsSection: some View {
+        let lang = store.appLanguage
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L10n.pick("AI 崩溃诊断 (BYOK)", "AI Crash Diagnostics (BYOK)", language: lang))
+                    .font(.headline)
+                Text(L10n.pick(
+                    "支持 OpenAI 兼容接口（OpenAI / DeepSeek / Gemini / 通义千问 / Claude / Ollama），API Key 加密保存在 macOS 钥匙串",
+                    "Supports OpenAI-compatible APIs (OpenAI / DeepSeek / Gemini / Qwen / Claude / Ollama); API Key is stored in macOS Keychain",
+                    language: lang
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Text("Endpoint:")
+                        .font(.caption.weight(.medium))
+                        .frame(width: 80, alignment: .leading)
+                    TextField("https://api.openai.com/v1/chat/completions", text: $store.aiConfig.endpoint)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: store.aiConfig.endpoint) { _, _ in store.saveAIConfig() }
+                }
+
+                HStack(spacing: 12) {
+                    Text("Model:")
+                        .font(.caption.weight(.medium))
+                        .frame(width: 80, alignment: .leading)
+
+                    let selectionBinding = Binding<String>(
+                        get: {
+                            if useCustomAIModel || !Self.presetAIModels.contains(where: { $0.id == store.aiConfig.model }) {
+                                return Self.customAIModelSentinel
+                            }
+                            return store.aiConfig.model
+                        },
+                        set: { newVal in
+                            if newVal == Self.customAIModelSentinel {
+                                useCustomAIModel = true
+                            } else {
+                                useCustomAIModel = false
+                                store.aiConfig.model = newVal
+                                if let preset = Self.presetAIModels.first(where: { $0.id == newVal }) {
+                                    let trimmedEndpoint = store.aiConfig.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if trimmedEndpoint.isEmpty || Self.presetEndpoints.contains(trimmedEndpoint) {
+                                        store.aiConfig.endpoint = preset.endpoint
+                                    }
+                                }
+                                store.saveAIConfig()
+                            }
+                        }
+                    )
+
+                    Picker("", selection: selectionBinding) {
+                        ForEach(Self.presetAIModels, id: \.id) { item in
+                            Text(item.label).tag(item.id)
+                        }
+                        Divider()
+                        Text(L10n.pick("自定义模型...", "Custom Model...", language: lang))
+                            .tag(Self.customAIModelSentinel)
+                    }
+                    .labelsHidden()
+                    .frame(width: 260)
+
+                    if useCustomAIModel || !Self.presetAIModels.contains(where: { $0.id == store.aiConfig.model }) {
+                        TextField(
+                            L10n.pick("输入自定义模型 ID", "Enter custom model ID", language: lang),
+                            text: $store.aiConfig.model
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: store.aiConfig.model) { _, _ in store.saveAIConfig() }
+                    } else {
+                        Spacer()
+                    }
+                }
+                .onAppear {
+                    useCustomAIModel = !Self.presetAIModels.contains(where: { $0.id == store.aiConfig.model })
+                }
+
+                HStack(spacing: 12) {
+                    Text("API Key:")
+                        .font(.caption.weight(.medium))
+                        .frame(width: 80, alignment: .leading)
+                    SecureField(L10n.pick("sk-...（本地 Ollama 可留空）", "sk-... (optional for local Ollama)", language: lang), text: $store.aiConfig.apiKey)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: store.aiConfig.apiKey) { _, _ in store.saveAIConfig() }
                 }
             }
         }

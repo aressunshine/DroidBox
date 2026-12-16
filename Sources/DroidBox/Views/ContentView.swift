@@ -84,6 +84,9 @@ struct ContentView: View {
         .sheet(isPresented: $store.showCommandPalette) {
             CommandPaletteSheet(store: store)
         }
+        .sheet(isPresented: $store.showAIDiagnosisSheet) {
+            AIDiagnosisSheet(store: store)
+        }
         .alert(
             L10n.pick("APK 安装冲突处理", "APK Install Conflict", language: store.appLanguage),
             isPresented: Binding(

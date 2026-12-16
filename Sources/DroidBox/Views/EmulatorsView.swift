@@ -390,6 +390,21 @@ struct EmulatorsView: View {
                     .buttonStyle(.borderless)
                     .font(.caption)
                     Button {
+                        let recentLogs = store.consoleLines.suffix(60).joined(separator: "\n")
+                        Task {
+                            await store.analyzeWithAI(
+                                title: L10n.pick("模拟器启动失败诊断: \(avd.name)", "Emulator Launch Failure: \(avd.name)", language: store.appLanguage),
+                                logs: "\(errorMsg)\n\n\(recentLogs)",
+                                context: "AVD: \(avd.name) (\(avd.apiDisplay), \(avd.arch))"
+                            )
+                        }
+                    } label: {
+                        Label(L10n.pick("AI 诊断", "AI Diagnose", language: store.appLanguage), systemImage: "sparkles")
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .foregroundStyle(.purple)
+                    Button {
                         store.avdLaunchErrors.removeValue(forKey: avd.name)
                     } label: {
                         Image(systemName: "xmark")
