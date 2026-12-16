@@ -329,6 +329,22 @@ struct StorageBreakdown: Equatable {
     }
 }
 
+enum DiskCleanupKind: String, Codable, Equatable {
+    case unusedSystemImage
+    case avdCacheAndTemp
+    case avdSnapshots
+}
+
+struct DiskCleanupCandidate: Identifiable, Equatable {
+    var id: String { path }
+    let kind: DiskCleanupKind
+    let title: String
+    let subtitle: String
+    let path: String
+    let sizeBytes: Int64
+    var isSelected: Bool = true
+}
+
 enum LaunchOption {
     case normal
     case coldBoot

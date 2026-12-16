@@ -297,6 +297,81 @@ struct SettingsView: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+
+            Divider().padding(.vertical, 4)
+
+            diskHygieneSection
+        }
+    }
+
+    private var diskHygieneSection: some View {
+        let lang = store.appLanguage
+        let selectedBytes = store.cleanupCandidates.filter(\.isSelected).reduce(0) { $0 + $1.sizeBytes }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label(L10n.pick("磁盘一键瘦身", "Disk Hygiene", language: lang), systemImage: "sparkles.rectangle.stack")
+                    .font(.caption.weight(.semibold))
+
+                Spacer()
+
+                Button {
+                    Task { await store.scanDiskCleanup() }
+                } label: {
+                    HStack(spacing: 4) {
+                        if store.isScanningCleanup {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(store.isScanningCleanup
+                             ? L10n.pick("扫描中...", "Scanning...", language: lang)
+                             : L10n.pick("扫描可清理空间", "Scan Unused", language: lang))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(store.isScanningCleanup || store.isCleaningDisk)
+
+                if !store.cleanupCandidates.isEmpty {
+                    Button {
+                        Task { await store.performSelectedDiskCleanup() }
+                    } label: {
+                        Text(store.isCleaningDisk
+                             ? L10n.pick("清理中...", "Cleaning...", language: lang)
+                             : L10n.pick("一键瘦身 (\(StorageBreakdown.format(selectedBytes)))", "Clean (\(StorageBreakdown.format(selectedBytes)))", language: lang))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
+                    .disabled(selectedBytes == 0 || store.isCleaningDisk)
+                }
+            }
+
+            if !store.cleanupCandidates.isEmpty {
+                VStack(spacing: 4) {
+                    ForEach($store.cleanupCandidates) { $item in
+                        HStack(spacing: 8) {
+                            Toggle("", isOn: $item.isSelected)
+                                .toggleStyle(.checkbox)
+                                .labelsHidden()
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.title)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Text(item.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(StorageBreakdown.format(item.sizeBytes))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+            }
         }
     }
 

@@ -1091,4 +1091,40 @@ final class DroidBoxStoreMockTests: XCTestCase {
         XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "R58M123", "reverse", "--remove", "tcp:9090"] })
         XCTAssertTrue(mockRunner.calls.contains { $0.arguments == ["-s", "R58M123", "shell", "settings", "delete", "global", "http_proxy"] })
     }
+
+    func testDiskCleanupScanDetectsUnusedImageAndCache() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("droidbox-cleanup-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let envMgr = EnvironmentManager(appSupportRoot: root)
+        try envMgr.ensureBaseDirectories(for: .isolated)
+
+        // Create two system images: android-35 (referenced) and android-34 (unused)
+        let usedImgDir = envMgr.isolatedSDKURL.appendingPathComponent("system-images/android-35/google_apis/arm64-v8a", isDirectory: true)
+        let unusedImgDir = envMgr.isolatedSDKURL.appendingPathComponent("system-images/android-34/aosp_atd/arm64-v8a", isDirectory: true)
+        try fm.createDirectory(at: usedImgDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: unusedImgDir, withIntermediateDirectories: true)
+        try Data(repeating: 0xAA, count: 1024).write(to: usedImgDir.appendingPathComponent("system.img"))
+        try Data(repeating: 0xBB, count: 2048).write(to: unusedImgDir.appendingPathComponent("system.img"))
+
+        // Create AVD referencing android-35 + cache.img + custom snapshot
+        let avdDir = envMgr.isolatedAVDURL.appendingPathComponent("pixel.avd", isDirectory: true)
+        let snapDir = avdDir.appendingPathComponent("snapshots/snap_1", isDirectory: true)
+        try fm.createDirectory(at: snapDir, withIntermediateDirectories: true)
+        try "image.sysdir.1=system-images/android-35/google_apis/arm64-v8a/\n".write(
+            to: avdDir.appendingPathComponent("config.ini"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try Data(repeating: 0xCC, count: 512).write(to: avdDir.appendingPathComponent("cache.img"))
+        try Data(repeating: 0xDD, count: 256).write(to: snapDir.appendingPathComponent("ram.bin"))
+
+        let candidates = await envMgr.scanDiskCleanupCandidates(for: .isolated, runningAVDNames: [])
+        XCTAssertTrue(candidates.contains { $0.kind == .unusedSystemImage && $0.path.hasSuffix("system-images/android-34/aosp_atd/arm64-v8a") && $0.sizeBytes == 2048 })
+        XCTAssertFalse(candidates.contains { $0.path.hasSuffix("system-images/android-35/google_apis/arm64-v8a") })
+        XCTAssertTrue(candidates.contains { $0.kind == .avdCacheAndTemp && $0.sizeBytes == 512 })
+        XCTAssertTrue(candidates.contains { $0.kind == .avdSnapshots && $0.isSelected == false && $0.sizeBytes == 256 })
+    }
 }

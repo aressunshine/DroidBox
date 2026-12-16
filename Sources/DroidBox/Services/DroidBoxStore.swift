@@ -62,6 +62,9 @@ final class DroidBoxStore {
     var recordingSerials: Set<String> = []
     var activeScrcpySerials: Set<String> = []
     var isInstallingScrcpy: Bool = false
+    var cleanupCandidates: [DiskCleanupCandidate] = []
+    var isScanningCleanup: Bool = false
+    var isCleaningDisk: Bool = false
     var avdLaunchErrors: [String: String] = [:]
 
     let envManager = EnvironmentManager()

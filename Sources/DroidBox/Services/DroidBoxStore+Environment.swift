@@ -661,4 +661,52 @@ extension DroidBoxStore {
         return false
     }
 
+    // MARK: - Disk Hygiene & Cleanup
+
+    func scanDiskCleanup() async {
+        guard !isScanningCleanup else { return }
+        isScanningCleanup = true
+        defer { isScanningCleanup = false }
+
+        let runningNames = Set(avds.filter { $0.state.isRunning }.map(\.name))
+        let scanned = await envManager.scanDiskCleanupCandidates(for: storageMode, runningAVDNames: runningNames)
+        cleanupCandidates = scanned
+    }
+
+    func performSelectedDiskCleanup() async {
+        guard !isCleaningDisk else { return }
+        let selected = cleanupCandidates.filter(\.isSelected)
+        guard !selected.isEmpty else { return }
+
+        isCleaningDisk = true
+        defer { isCleaningDisk = false }
+
+        let freedBytes = await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            var freed: Int64 = 0
+            for item in selected {
+                if fm.fileExists(atPath: item.path) {
+                    do {
+                        try fm.removeItem(atPath: item.path)
+                        freed += item.sizeBytes
+                    } catch {
+                        continue
+                    }
+                }
+            }
+            return freed
+        }.value
+
+        refreshInstalledImages()
+        await refreshAVDs()
+        storageBreakdown = await envManager.computeStorageBreakdownAsync(for: storageMode)
+        await scanDiskCleanup()
+
+        appendLog("$ 磁盘瘦身释放 \(StorageBreakdown.format(freedBytes))")
+        showToast(L10n.pick(
+            "已清理 \(selected.count) 项，释放 \(StorageBreakdown.format(freedBytes))",
+            "Cleaned \(selected.count) item(s), freed \(StorageBreakdown.format(freedBytes))",
+            language: appLanguage
+        ))
+    }
 }

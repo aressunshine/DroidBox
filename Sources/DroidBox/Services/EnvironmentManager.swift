@@ -601,4 +601,101 @@ final class EnvironmentManager: @unchecked Sendable {
             environment: [:]
         )
     }
+
+    // MARK: - Disk Hygiene & Cleanup
+
+    func scanDiskCleanupCandidates(
+        for mode: SDKStorageMode,
+        runningAVDNames: Set<String>
+    ) async -> [DiskCleanupCandidate] {
+        let sdkRoot = sdkURL(for: mode)
+        let avdRoot = avdURL(for: mode)
+        return await Task.detached(priority: .utility) { [self] in
+            let fm = FileManager.default
+            var candidates: [DiskCleanupCandidate] = []
+            var referencedImagePaths: Set<String> = []
+
+            let avdEntries = (try? fm.contentsOfDirectory(at: avdRoot, includingPropertiesForKeys: nil)) ?? []
+            for entry in avdEntries where entry.pathExtension == "avd" {
+                let avdName = entry.deletingPathExtension().lastPathComponent
+                let configURL = entry.appendingPathComponent("config.ini")
+                if let content = try? String(contentsOf: configURL, encoding: .utf8) {
+                    for line in content.components(separatedBy: .newlines) {
+                        let parts = line.split(separator: "=", maxSplits: 1)
+                        if parts.count == 2,
+                           parts[0].trimmingCharacters(in: .whitespaces) == "image.sysdir.1" {
+                            let rel = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                            let normalized = rel.hasSuffix("/") ? String(rel.dropLast()) : rel
+                            if !normalized.isEmpty {
+                                referencedImagePaths.insert(normalized)
+                            }
+                        }
+                    }
+                }
+
+                guard !runningAVDNames.contains(avdName) else { continue }
+
+                for cacheFile in ["cache.img", "cache.img.qcow2", "multiinstance.lock"] {
+                    let cacheURL = entry.appendingPathComponent(cacheFile)
+                    if fm.fileExists(atPath: cacheURL.path) {
+                        let size = (try? cacheURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+                        if size > 0 {
+                            candidates.append(DiskCleanupCandidate(
+                                kind: .avdCacheAndTemp,
+                                title: "\(avdName) · \(cacheFile)",
+                                subtitle: "模拟器缓存文件",
+                                path: cacheURL.path,
+                                sizeBytes: size
+                            ))
+                        }
+                    }
+                }
+
+                let snapshotsDir = entry.appendingPathComponent("snapshots", isDirectory: true)
+                let snapEntries = (try? fm.contentsOfDirectory(at: snapshotsDir, includingPropertiesForKeys: nil)) ?? []
+                for snap in snapEntries {
+                    let snapName = snap.lastPathComponent
+                    guard snapName != "default_boot" else { continue }
+                    let size = directorySize(at: snap)
+                    if size > 0 {
+                        candidates.append(DiskCleanupCandidate(
+                            kind: .avdSnapshots,
+                            title: "\(avdName) · 快照 \(snapName)",
+                            subtitle: "历史状态快照",
+                            path: snap.path,
+                            sizeBytes: size,
+                            isSelected: false
+                        ))
+                    }
+                }
+            }
+
+            let sysImagesRoot = sdkRoot.appendingPathComponent("system-images", isDirectory: true)
+            let apiDirs = (try? fm.contentsOfDirectory(at: sysImagesRoot, includingPropertiesForKeys: nil)) ?? []
+            for apiDir in apiDirs where apiDir.lastPathComponent.hasPrefix("android-") {
+                let tagDirs = (try? fm.contentsOfDirectory(at: apiDir, includingPropertiesForKeys: nil)) ?? []
+                for tagDir in tagDirs {
+                    let archDirs = (try? fm.contentsOfDirectory(at: tagDir, includingPropertiesForKeys: nil)) ?? []
+                    for archDir in archDirs where fm.fileExists(atPath: archDir.appendingPathComponent("system.img").path)
+                        || fm.fileExists(atPath: archDir.appendingPathComponent("build.prop").path) {
+                        let rel = "system-images/\(apiDir.lastPathComponent)/\(tagDir.lastPathComponent)/\(archDir.lastPathComponent)"
+                        if !referencedImagePaths.contains(rel) {
+                            let size = directorySize(at: archDir)
+                            if size > 0 {
+                                candidates.append(DiskCleanupCandidate(
+                                    kind: .unusedSystemImage,
+                                    title: "\(apiDir.lastPathComponent) · \(tagDir.lastPathComponent) (\(archDir.lastPathComponent))",
+                                    subtitle: "未被任何模拟器引用的闲置镜像",
+                                    path: archDir.path,
+                                    sizeBytes: size
+                                ))
+                            }
+                        }
+                    }
+                }
+            }
+
+            return candidates.sorted { $0.sizeBytes > $1.sizeBytes }
+        }.value
+    }
 }
