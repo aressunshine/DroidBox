@@ -270,7 +270,16 @@ extension DroidBoxStore {
             }
         }
 
-        let baseName = "medium_phone_API_35"
+        let matchedImage = systemImages.first(where: { $0.packagePath == targetPkg })
+        let apiNumber: Int = {
+            if let lvl = matchedImage?.apiLevel, lvl > 0 { return lvl }
+            if let range = targetPkg.range(of: #"android-(\d+)"#, options: .regularExpression) {
+                let digits = targetPkg[range].dropFirst("android-".count)
+                if let parsed = Int(digits) { return parsed }
+            }
+            return 35
+        }()
+        let baseName = "medium_phone_API_\(apiNumber)"
         var finalName = baseName
         var counter = 2
         while avds.contains(where: { $0.name.caseInsensitiveCompare(finalName) == .orderedSame }) {
@@ -306,43 +315,8 @@ extension DroidBoxStore {
             avds[idx].state = .starting
         }
 
-        var args = ["-avd", avd.name]
-        switch option {
-        case .normal:
-            break
-        case .coldBoot:
-            args.append("-no-snapshot-load")
-        case .headless:
-            args.append("-no-window")
-        case .wipeData:
-            args.append("-wipe-data")
-        }
-
         let launchConfig = loadLaunchConfig(for: avd.name)
-        let proxy = launchConfig.httpProxy.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !proxy.isEmpty {
-            args.append(contentsOf: ["-http-proxy", proxy])
-        }
-        let dns = launchConfig.dnsServer.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !dns.isEmpty {
-            args.append(contentsOf: ["-dns-server", dns])
-        }
-        let gpu = launchConfig.gpuOverride.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !gpu.isEmpty {
-            args.append(contentsOf: ["-gpu", gpu])
-        }
-        if launchConfig.noAudio {
-            args.append("-no-audio")
-        }
-        if launchConfig.noSnapshotLoad && !args.contains("-no-snapshot-load") {
-            args.append("-no-snapshot-load")
-        }
-        let extra = launchConfig.extraArgs
-            .split(whereSeparator: { $0.isWhitespace })
-            .map(String.init)
-        if !extra.isEmpty {
-            args.append(contentsOf: extra)
-        }
+        let args = Self.emulatorLaunchArguments(for: avd.name, option: option, launchConfig: launchConfig)
 
         let env = envManager.buildEnvironment(for: storageMode)
         appendLog("$ emulator \(args.joined(separator: " "))")
@@ -405,6 +379,7 @@ extension DroidBoxStore {
                     return
                 }
                 await refreshAVDs()
+                schedulePostBootLocaleIfNeeded(for: avd.name, launchConfig: launchConfig)
             }
         } catch {
             if let idx = avds.firstIndex(where: { $0.name == avd.name }) {
@@ -437,6 +412,165 @@ extension DroidBoxStore {
             return lastError
         }
         return "模拟器异常退出 (退出码 \(exitCode))，请展开底部终端日志查看详情。"
+    }
+
+    nonisolated static func emulatorLaunchArguments(
+        for avdName: String,
+        option: LaunchOption,
+        launchConfig: AVDLaunchConfig
+    ) -> [String] {
+        var args = ["-avd", avdName]
+        switch option {
+        case .normal:
+            break
+        case .coldBoot:
+            args.append("-no-snapshot-load")
+        case .headless:
+            args.append("-no-window")
+        case .wipeData:
+            args.append("-wipe-data")
+        }
+
+        let proxy = launchConfig.httpProxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !proxy.isEmpty {
+            args.append(contentsOf: ["-http-proxy", proxy])
+        }
+        let dns = launchConfig.dnsServer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !dns.isEmpty {
+            args.append(contentsOf: ["-dns-server", dns])
+        }
+        let gpu = launchConfig.gpuOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !gpu.isEmpty {
+            args.append(contentsOf: ["-gpu", gpu])
+        }
+        if launchConfig.noAudio {
+            args.append("-no-audio")
+        }
+        if launchConfig.noSnapshotLoad && !args.contains("-no-snapshot-load") {
+            args.append("-no-snapshot-load")
+        }
+
+        if launchConfig.autoApplyLocaleOnBoot {
+            let bootProps: [(String, String)] = [
+                ("persist.sys.locale", launchConfig.sysLocale),
+                ("persist.sys.language", launchConfig.sysLanguage),
+                ("persist.sys.country", launchConfig.sysCountry),
+                ("persist.sys.timezone", launchConfig.sysTimezone)
+            ]
+            for (key, rawValue) in bootProps {
+                let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    args.append(contentsOf: ["-prop", "\(key)=\(trimmed)"])
+                }
+            }
+        }
+
+        let extra = launchConfig.extraArgs
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        if !extra.isEmpty {
+            args.append(contentsOf: extra)
+        }
+        return args
+    }
+
+    nonisolated static func postBootLocaleShellCommand(launchConfig: AVDLaunchConfig) -> String? {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_/.+")
+        func clean(_ s: String) -> String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return String(trimmed.unicodeScalars.filter { allowed.contains($0) })
+        }
+
+        let locale = clean(launchConfig.sysLocale)
+        let language = clean(launchConfig.sysLanguage)
+        let country = clean(launchConfig.sysCountry)
+        let timezone = clean(launchConfig.sysTimezone)
+
+        var cmds: [String] = []
+        if !locale.isEmpty {
+            cmds.append("setprop persist.sys.locale \(locale)")
+            cmds.append("settings put system system_locales \(locale)")
+        }
+        if !language.isEmpty {
+            cmds.append("setprop persist.sys.language \(language)")
+        }
+        if !country.isEmpty {
+            cmds.append("setprop persist.sys.country \(country)")
+        }
+        if !timezone.isEmpty {
+            cmds.append("setprop persist.sys.timezone \(timezone)")
+        }
+        guard !cmds.isEmpty else { return nil }
+        cmds.append("stop; start")
+        return cmds.joined(separator: "; ")
+    }
+
+    private func schedulePostBootLocaleIfNeeded(for avdName: String, launchConfig: AVDLaunchConfig) {
+        localeApplyTasks.removeValue(forKey: avdName)?.cancel()
+        guard launchConfig.autoApplyLocaleOnBoot else { return }
+        let targetLocale = launchConfig.sysLocale.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetLocale.isEmpty, Self.postBootLocaleShellCommand(launchConfig: launchConfig) != nil else {
+            return
+        }
+
+        localeApplyTasks[avdName] = Task { [weak self] in
+            guard let self else { return }
+            defer { Task { @MainActor in self.localeApplyTasks.removeValue(forKey: avdName) } }
+
+            // Poll up to 120s for the AVD to finish booting (sys.boot_completed == 1)
+            for _ in 0..<60 {
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: .seconds(2))
+                if Task.isCancelled { return }
+
+                guard let serial = self.avds.first(where: { $0.name == avdName })?.state.serial else {
+                    continue
+                }
+                guard let bootRes = await self.runADB(serial: serial, arguments: ["shell", "getprop", "sys.boot_completed"], logCommand: false),
+                      bootRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "1" else {
+                    continue
+                }
+
+                await self.applyPostBootLocaleIfNeeded(avdName: avdName, serial: serial, launchConfig: launchConfig)
+                return
+            }
+        }
+    }
+
+    private func applyPostBootLocaleIfNeeded(avdName: String, serial: String, launchConfig: AVDLaunchConfig) async {
+        let targetLocale = launchConfig.sysLocale.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetLocale.isEmpty,
+              let shellCmd = Self.postBootLocaleShellCommand(launchConfig: launchConfig),
+              let adbPath = envManager.adbPath(for: storageMode) else { return }
+
+        if let currentRes = await runADB(serial: serial, arguments: ["shell", "getprop", "persist.sys.locale"], logCommand: false) {
+            let currentLocale = currentRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if currentLocale.caseInsensitiveCompare(targetLocale) == .orderedSame {
+                return
+            }
+        }
+
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ adb -s \(serial) root (auto locale -> \(targetLocale))")
+        guard let rootRes = try? await runner.run(executablePath: adbPath, arguments: ["-s", serial, "root"], environment: env) else {
+            return
+        }
+        let rootOut = rootRes.combinedOutput.lowercased()
+        if rootRes.exitCode != 0 || rootOut.contains("cannot run as root") {
+            appendLog("跳过自动切换语言：\(avdName) 为非 root 镜像 (如 Google Play)，请使用调试面板「语言设置」快捷切换。")
+            return
+        }
+
+        _ = try? await runner.run(executablePath: adbPath, arguments: ["-s", serial, "wait-for-device"], environment: env)
+        try? await Task.sleep(for: .milliseconds(500))
+
+        appendLog("$ adb -s \(serial) shell \"\(shellCmd)\"")
+        _ = await runADB(serial: serial, arguments: ["shell", shellCmd], logCommand: false)
+        showToast(L10n.pick(
+            "已自动切换 \(avdName) 为 \(targetLocale)，正在刷新界面...",
+            "Applied \(targetLocale) to \(avdName), reloading UI...",
+            language: appLanguage
+        ))
     }
 
     func loadLaunchConfig(for avdName: String) -> AVDLaunchConfig {
@@ -501,6 +635,7 @@ extension DroidBoxStore {
     }
 
     func stopAVD(_ avd: AVDDevice) async {
+        localeApplyTasks.removeValue(forKey: avd.name)?.cancel()
         guard let serial = avd.state.serial, let adbPath = envManager.adbPath(for: storageMode) else {
             launchedProcesses[avd.name]?.terminate()
             launchedProcesses.removeValue(forKey: avd.name)
@@ -546,6 +681,18 @@ extension DroidBoxStore {
     func takeScreenshot(of avd: AVDDevice) async {
         guard let target = avd.adbTarget else { return }
         await takeScreenshot(of: target)
+    }
+
+    func revealAVDInFinder(_ avd: AVDDevice) {
+        let avdBase = envManager.avdURL(for: storageMode)
+        let folder = avdBase.appendingPathComponent("\(avd.name).avd", isDirectory: true)
+        if FileManager.default.fileExists(atPath: folder.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([folder])
+        } else if FileManager.default.fileExists(atPath: avdBase.path) {
+            NSWorkspace.shared.open(avdBase)
+        } else {
+            showToast(L10n.pick("未找到模拟器目录", "AVD folder not found", language: appLanguage))
+        }
     }
 
     // MARK: - AVD Hardware Config & Clone

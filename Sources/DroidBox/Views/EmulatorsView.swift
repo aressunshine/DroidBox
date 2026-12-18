@@ -343,6 +343,10 @@ struct EmulatorsView: View {
                     }
                     .disabled(avd.state.isRunning)
 
+                    Button(L10n.pick("在访达中打开", "Reveal in Finder", language: store.appLanguage)) {
+                        store.revealAVDInFinder(avd)
+                    }
+
                     Divider()
 
                     Button(L10n.pick("无窗口启动 (--headless)", "Start Headless (--headless)", language: store.appLanguage)) {

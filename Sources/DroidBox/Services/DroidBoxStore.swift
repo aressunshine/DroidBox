@@ -86,6 +86,7 @@ final class DroidBoxStore {
     let runner: any CLIRunning
     var launchedProcesses: [String: Process] = [:]
     var imageInstallTasks: [String: Task<Void, Never>] = [:]
+    var localeApplyTasks: [String: Task<Void, Never>] = [:]
     var screenRecordProcesses: [String: (process: Process, remotePath: String, serial: String, localURL: URL)] = [:]
     var scrcpyProcesses: [String: Process] = [:]
     var pollTask: Task<Void, Never>?

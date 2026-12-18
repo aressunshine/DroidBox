@@ -110,11 +110,42 @@ final class DroidBoxTests: XCTestCase {
             gpuOverride: "swiftshader_indirect",
             noAudio: true,
             noSnapshotLoad: true,
-            extraArgs: "-timezone Asia/Shanghai"
+            extraArgs: "-verbose",
+            sysLocale: "zh-CN",
+            sysLanguage: "zh",
+            sysCountry: "CN",
+            sysTimezone: "Asia/Shanghai"
         )
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(AVDLaunchConfig.self, from: data)
         XCTAssertEqual(decoded, original)
+
+        let legacyJSON = #"{"httpProxy":"127.0.0.1:8888","noAudio":true}"#.data(using: .utf8)!
+        let legacyDecoded = try JSONDecoder().decode(AVDLaunchConfig.self, from: legacyJSON)
+        XCTAssertEqual(legacyDecoded.httpProxy, "127.0.0.1:8888")
+        XCTAssertTrue(legacyDecoded.noAudio)
+        XCTAssertEqual(legacyDecoded.sysLocale, "zh-CN")
+        XCTAssertEqual(legacyDecoded.sysLanguage, "zh")
+        XCTAssertEqual(legacyDecoded.sysCountry, "CN")
+        XCTAssertEqual(legacyDecoded.sysTimezone, "Asia/Shanghai")
+
+        let args = DroidBoxStore.emulatorLaunchArguments(for: "Pixel_8", option: .coldBoot, launchConfig: original)
+        XCTAssertTrue(args.contains("-no-snapshot-load"))
+        XCTAssertTrue(args.contains("persist.sys.locale=zh-CN"))
+        XCTAssertTrue(args.contains("persist.sys.language=zh"))
+        XCTAssertTrue(args.contains("persist.sys.country=CN"))
+        XCTAssertTrue(args.contains("persist.sys.timezone=Asia/Shanghai"))
+
+        let shellCmd = DroidBoxStore.postBootLocaleShellCommand(launchConfig: original)
+        XCTAssertNotNil(shellCmd)
+        XCTAssertTrue(shellCmd?.contains("setprop persist.sys.locale zh-CN") == true)
+        XCTAssertTrue(shellCmd?.contains("setprop persist.sys.timezone Asia/Shanghai") == true)
+        XCTAssertTrue(shellCmd?.hasSuffix("stop; start") == true)
+
+        var disabledConfig = original
+        disabledConfig.autoApplyLocaleOnBoot = false
+        let disabledArgs = DroidBoxStore.emulatorLaunchArguments(for: "Pixel_8", option: .normal, launchConfig: disabledConfig)
+        XCTAssertFalse(disabledArgs.contains("-prop"))
     }
 
     func testEnvironmentAndStorageModels() {

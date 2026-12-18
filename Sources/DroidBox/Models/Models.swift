@@ -489,6 +489,57 @@ struct AVDLaunchConfig: Codable, Equatable {
     var noAudio: Bool = false
     var noSnapshotLoad: Bool = false
     var extraArgs: String = ""
+    var autoApplyLocaleOnBoot: Bool = true
+    var sysLocale: String = "zh-CN"
+    var sysLanguage: String = "zh"
+    var sysCountry: String = "CN"
+    var sysTimezone: String = "Asia/Shanghai"
+
+    enum CodingKeys: String, CodingKey {
+        case httpProxy, dnsServer, gpuOverride, noAudio, noSnapshotLoad, extraArgs
+        case autoApplyLocaleOnBoot, sysLocale, sysLanguage, sysCountry, sysTimezone
+    }
+
+    init(
+        httpProxy: String = "",
+        dnsServer: String = "",
+        gpuOverride: String = "",
+        noAudio: Bool = false,
+        noSnapshotLoad: Bool = false,
+        extraArgs: String = "",
+        autoApplyLocaleOnBoot: Bool = true,
+        sysLocale: String = "zh-CN",
+        sysLanguage: String = "zh",
+        sysCountry: String = "CN",
+        sysTimezone: String = "Asia/Shanghai"
+    ) {
+        self.httpProxy = httpProxy
+        self.dnsServer = dnsServer
+        self.gpuOverride = gpuOverride
+        self.noAudio = noAudio
+        self.noSnapshotLoad = noSnapshotLoad
+        self.extraArgs = extraArgs
+        self.autoApplyLocaleOnBoot = autoApplyLocaleOnBoot
+        self.sysLocale = sysLocale
+        self.sysLanguage = sysLanguage
+        self.sysCountry = sysCountry
+        self.sysTimezone = sysTimezone
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        httpProxy = try c.decodeIfPresent(String.self, forKey: .httpProxy) ?? ""
+        dnsServer = try c.decodeIfPresent(String.self, forKey: .dnsServer) ?? ""
+        gpuOverride = try c.decodeIfPresent(String.self, forKey: .gpuOverride) ?? ""
+        noAudio = try c.decodeIfPresent(Bool.self, forKey: .noAudio) ?? false
+        noSnapshotLoad = try c.decodeIfPresent(Bool.self, forKey: .noSnapshotLoad) ?? false
+        extraArgs = try c.decodeIfPresent(String.self, forKey: .extraArgs) ?? ""
+        autoApplyLocaleOnBoot = try c.decodeIfPresent(Bool.self, forKey: .autoApplyLocaleOnBoot) ?? true
+        sysLocale = try c.decodeIfPresent(String.self, forKey: .sysLocale) ?? "zh-CN"
+        sysLanguage = try c.decodeIfPresent(String.self, forKey: .sysLanguage) ?? "zh"
+        sysCountry = try c.decodeIfPresent(String.self, forKey: .sysCountry) ?? "CN"
+        sysTimezone = try c.decodeIfPresent(String.self, forKey: .sysTimezone) ?? "Asia/Shanghai"
+    }
 }
 
 struct AVDSnapshot: Identifiable, Equatable {

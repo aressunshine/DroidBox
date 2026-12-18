@@ -59,6 +59,21 @@ extension ADBDebugSheet {
                     }
                     .buttonStyle(.bordered)
 
+                    Button {
+                        Task {
+                            let res = await store.runADB(serial: target.serial, arguments: ["shell", "am", "start", "-a", "android.settings.LOCALE_SETTINGS"])
+                            store.showToast(
+                                res?.exitCode == 0
+                                    ? L10n.pick("已打开系统语言设置，添加中文并拖到第一位即可", "Opened Language Settings on device", language: lang)
+                                    : L10n.pick("打开语言设置失败", "Failed to open Language Settings", language: lang)
+                            )
+                        }
+                    } label: {
+                        Label(L10n.pick("语言设置", "Language", language: lang), systemImage: "globe")
+                    }
+                    .buttonStyle(.bordered)
+                    .help(L10n.pick("在设备上直接打开「系统语言」设置页", "Open Android Language Settings on device", language: lang))
+
                     Menu {
                         Button(L10n.pick("常规重启", "Reboot", language: lang)) {
                             Task { await store.rebootDevice(target) }
