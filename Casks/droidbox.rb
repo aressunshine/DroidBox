@@ -1,6 +1,6 @@
 cask "droidbox" do
-  version "1.0.16"
-  sha256 "679709a972e3b70e5120dbf8e71b6ababc310673a82e9310aab5f0b96f8604f5"
+  version "1.0.17"
+  sha256 "6b5d5b196f2cd974b1f7ad92349284b7e2e070238e24d96f23bb7d307bc9a44a"
 
   url "https://github.com/aressunshine/DroidBox/releases/download/v#{version}/DroidBox.dmg"
   name "DroidBox"
