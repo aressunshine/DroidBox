@@ -209,7 +209,10 @@ extension DroidBoxStore {
 
     // MARK: - Environment Initialization
 
-    func initializeIsolatedEnvironment(installOptionalJDK: Bool = false) async {
+    func initializeIsolatedEnvironment(
+        installOptionalJDK: Bool = false,
+        installOptionalScrcpy: Bool = false
+    ) async {
         guard !isInitializingEnvironment else { return }
         isInitializingEnvironment = true
         initializationProgress = 0.05
@@ -223,26 +226,50 @@ extension DroidBoxStore {
             if installOptionalJDK && storageMode == .isolated {
                 initializationProgress = 0.15
                 initializationStepText = "正在下载并安装独立 JDK \(selectedJDKVersion)..."
-                try await envManager.downloadAndInstallTemurinJDK(majorVersion: selectedJDKVersion, runner: runner) { [weak self] msg in
-                    Task { @MainActor in
-                        self?.initializationStepText = msg
-                        self?.appendLog(msg)
+                try await envManager.downloadAndInstallTemurinJDK(
+                    majorVersion: selectedJDKVersion,
+                    runner: runner,
+                    onStatus: { [weak self] msg in
+                        Task { @MainActor in
+                            self?.initializationStepText = msg
+                            self?.appendLog(msg)
+                        }
+                    },
+                    onProgress: { [weak self] p in
+                        Task { @MainActor in
+                            self?.initializationProgress = 0.15 + p * 0.20
+                        }
                     }
-                }
+                )
             }
 
             initializationProgress = 0.35
             initializationStepText = "正在下载并配置 Command-line Tools..."
-            try await envManager.downloadAndInstallCmdlineTools(to: sdkURL, runner: runner) { [weak self] msg in
-                Task { @MainActor in
-                    self?.initializationStepText = msg
-                    self?.appendLog(msg)
+            try await envManager.downloadAndInstallCmdlineTools(
+                to: sdkURL,
+                runner: runner,
+                onStatus: { [weak self] msg in
+                    Task { @MainActor in
+                        self?.initializationStepText = msg
+                        self?.appendLog(msg)
+                    }
+                },
+                onProgress: { [weak self] p in
+                    Task { @MainActor in
+                        self?.initializationProgress = 0.35 + p * 0.30
+                    }
                 }
-            }
+            )
 
             initializationProgress = 0.65
             initializationStepText = "正在安装 platform-tools 与 emulator（已自动确认协议）..."
             try await installSDKPackages(["platform-tools", "emulator"])
+
+            if installOptionalScrcpy && !hasScrcpy {
+                initializationProgress = 0.85
+                initializationStepText = "正在下载并安装 scrcpy..."
+                _ = await installManagedScrcpy()
+            }
 
             initializationProgress = 1.0
             initializationStepText = "环境初始化完成"

@@ -1,15 +1,44 @@
 import SwiftUI
 
 struct SystemImagesView: View {
+    private enum FilterTab: String, CaseIterable, Identifiable {
+        case all
+        case installed
+        case googlePlay
+        case googleAPIs
+        case aosp
+        case other
+
+        var id: String { rawValue }
+
+        func localizedTitle(language: AppLanguage) -> String {
+            switch self {
+            case .all: return L10n.pick("全部", "All", language: language)
+            case .installed: return L10n.pick("已下载", "Downloaded", language: language)
+            case .googlePlay: return "Google Play"
+            case .googleAPIs: return "Google APIs"
+            case .aosp: return "AOSP"
+            case .other: return L10n.pick("其他", "Other", language: language)
+            }
+        }
+    }
+
     @Bindable var store: DroidBoxStore
     @State private var selectedFormFactor: ImageFormFactor = .all
-    @State private var selectedTag: ImageTag = .all
+    @State private var selectedFilterTab: FilterTab = .all
 
     private var filteredImages: [SystemImagePackage] {
         store.systemImages.filter { pkg in
             let matchForm = selectedFormFactor == .all || pkg.formFactor == selectedFormFactor
-            let matchTag = selectedTag == .all || pkg.tag == selectedTag
-            return matchForm && matchTag
+            let matchTab: Bool = switch selectedFilterTab {
+            case .all: true
+            case .installed: pkg.isInstalled
+            case .googlePlay: pkg.tag == .googlePlay
+            case .googleAPIs: pkg.tag == .googleAPIs
+            case .aosp: pkg.tag == .aosp
+            case .other: pkg.tag == .other
+            }
+            return matchForm && matchTab
         }
     }
 
@@ -58,6 +87,21 @@ struct SystemImagesView: View {
 
                 if !store.envStatus.hasAndroidCLI {
                     missingCLIBanner
+                } else if filteredImages.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "shippingbox")
+                            .font(.system(size: 28))
+                            .foregroundStyle(.secondary)
+                        Text(selectedFilterTab == .installed
+                             ? L10n.pick("暂无已下载的系统镜像", "No downloaded system images", language: store.appLanguage)
+                             : L10n.pick("没有符合筛选条件的系统镜像", "No matching system images", language: store.appLanguage))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(32)
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
                 } else {
                     LazyVStack(spacing: 12) {
                         ForEach(filteredImages) { pkg in
@@ -82,9 +126,9 @@ struct SystemImagesView: View {
     }
 
     private var tagSegmentedPicker: some View {
-        Picker("Tag", selection: $selectedTag) {
-            ForEach(ImageTag.allCases) { tag in
-                Text(tag.localizedTitle).tag(tag)
+        Picker("Tag", selection: $selectedFilterTab) {
+            ForEach(FilterTab.allCases) { tab in
+                Text(tab.localizedTitle(language: store.appLanguage)).tag(tab)
             }
         }
         .labelsHidden()

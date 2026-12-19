@@ -303,12 +303,34 @@ struct EmulatorsView: View {
                     .buttonStyle(.bordered)
                     .help("ADB 调试工具 (Deep Link / 文件 / 应用 / Logcat)")
 
+                    if let target = avd.adbTarget, store.isMirroring(target) {
+                        Button {
+                            store.toggleScrcpyAlwaysOnTop(for: target)
+                        } label: {
+                            Image(systemName: store.scrcpyAlwaysOnTop ? "pin.fill" : "pin")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(store.scrcpyAlwaysOnTop ? .accentColor : nil)
+                        .help(store.scrcpyAlwaysOnTop
+                              ? L10n.pick("取消 scrcpy 窗口置顶", "Unpin scrcpy window", language: store.appLanguage)
+                              : L10n.pick("置顶 scrcpy 窗口", "Pin scrcpy window on top", language: store.appLanguage))
+                    }
+
                     Button(L10n.pick("停止", "Stop", language: store.appLanguage)) {
                         Task { await store.stopAVD(avd) }
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
                 } else {
+                    Button(L10n.pick("scrcpy 启动", "Start with scrcpy", language: store.appLanguage)) {
+                        store.startAVD(avd, option: .scrcpy)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(avd.state == .starting)
+                    .help(store.hasScrcpy
+                          ? L10n.pick("无窗口后台启动并通过 scrcpy 显示画面（无侧边栏）", "Boot headless and display via scrcpy (no sidebar)", language: store.appLanguage)
+                          : L10n.pick("无窗口后台启动并自动下载 scrcpy 投屏", "Boot headless and auto-download scrcpy to mirror", language: store.appLanguage))
+
                     Button(L10n.pick("冷启动", "Cold Boot", language: store.appLanguage)) {
                         store.startAVD(avd, option: .coldBoot)
                     }
@@ -553,9 +575,26 @@ struct EmulatorsView: View {
 
                 HStack(spacing: 8) {
                     let isMirroring = store.isMirroring(target)
+                    if isMirroring {
+                        Button {
+                            store.toggleScrcpyAlwaysOnTop(for: target)
+                        } label: {
+                            Image(systemName: store.scrcpyAlwaysOnTop ? "pin.fill" : "pin")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(store.scrcpyAlwaysOnTop ? .accentColor : nil)
+                        .help(store.scrcpyAlwaysOnTop
+                              ? L10n.pick("取消 scrcpy 窗口置顶", "Unpin scrcpy window", language: store.appLanguage)
+                              : L10n.pick("置顶 scrcpy 窗口", "Pin scrcpy window on top", language: store.appLanguage))
+                    }
                     Button(
                         store.isInstallingScrcpy
-                            ? L10n.pick("准备投屏...", "Installing...", language: store.appLanguage)
+                            ? {
+                                let pct = Int(store.scrcpyInstallProgress * 100)
+                                return pct > 0
+                                    ? L10n.pick("下载中 \(pct)%", "Downloading \(pct)%", language: store.appLanguage)
+                                    : L10n.pick("准备投屏...", "Installing...", language: store.appLanguage)
+                            }()
                             : (isMirroring
                                ? L10n.pick("停止投屏", "Stop Mirror", language: store.appLanguage)
                                : L10n.pick("投屏", "Mirror", language: store.appLanguage))

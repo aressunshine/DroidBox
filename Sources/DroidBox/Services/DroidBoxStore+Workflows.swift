@@ -269,6 +269,7 @@ extension DroidBoxStore {
             let option: LaunchOption = switch query["option"]?.lowercased() {
             case "cold", "coldboot": .coldBoot
             case "headless": .headless
+            case "scrcpy": .scrcpy
             case "wipe", "wipedata": .wipeData
             default: .normal
             }

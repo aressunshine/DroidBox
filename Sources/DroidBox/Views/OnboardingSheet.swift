@@ -4,6 +4,7 @@ struct OnboardingSheet: View {
     @Bindable var store: DroidBoxStore
     @Environment(\.dismiss) private var dismiss
     @State private var installOptionalJDK: Bool = false
+    @State private var installOptionalScrcpy: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -57,6 +58,8 @@ struct OnboardingSheet: View {
                 componentRow(title: "Android Emulator", ready: store.envStatus.hasEmulator, hint: "~400 MB")
                 Divider()
                 optionalRow(title: "Java 运行时 (JDK)", status: store.envStatus)
+                Divider()
+                scrcpyOptionalRow(title: "scrcpy 投屏工具", status: store.envStatus)
             }
             .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
@@ -115,7 +118,8 @@ struct OnboardingSheet: View {
                     Button(primaryInstallButtonTitle) {
                         Task {
                             await store.initializeIsolatedEnvironment(
-                                installOptionalJDK: store.storageMode == .isolated && installOptionalJDK
+                                installOptionalJDK: store.storageMode == .isolated && installOptionalJDK,
+                                installOptionalScrcpy: installOptionalScrcpy
                             )
                         }
                     }
@@ -193,6 +197,47 @@ struct OnboardingSheet: View {
                 Text("未安装 · 可选（仅旧版工具需要）")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    private func scrcpyOptionalRow(title: String, status: EnvironmentStatus) -> some View {
+        HStack {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .fixedSize()
+            Spacer()
+            if store.hasScrcpy {
+                Text("已就绪")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.green)
+            } else if store.isInstallingScrcpy {
+                HStack(spacing: 8) {
+                    ProgressView(value: store.scrcpyInstallProgress)
+                        .progressViewStyle(.linear)
+                        .frame(width: 90)
+                    let pct = Int(store.scrcpyInstallProgress * 100)
+                    Text(pct > 0 ? "\(pct)%" : "下载中...")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            } else if status.isReady {
+                Button("安装") {
+                    Task { _ = await store.installManagedScrcpy() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(store.isInitializingEnvironment)
+            } else {
+                Toggle("同时安装", isOn: $installOptionalScrcpy)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .disabled(store.isInitializingEnvironment)
             }
         }
         .padding(.horizontal, 12)

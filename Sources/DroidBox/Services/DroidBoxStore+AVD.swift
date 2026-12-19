@@ -295,6 +295,7 @@ extension DroidBoxStore {
 
     func startAVD(_ avd: AVDDevice, option: LaunchOption = .normal) {
         avdLaunchErrors.removeValue(forKey: avd.name)
+        scrcpyLaunchTasks.removeValue(forKey: avd.name)?.cancel()
 
         guard let emulatorPath = envManager.emulatorPath(for: storageMode) else {
             let msg = "未找到 emulator 可执行文件，请检查 SDK 环境"
@@ -354,6 +355,7 @@ extension DroidBoxStore {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.launchedProcesses.removeValue(forKey: avd.name)
+                    self.scrcpyLaunchTasks.removeValue(forKey: avd.name)?.cancel()
                     if let idx = self.avds.firstIndex(where: { $0.name == avd.name }) {
                         if case .starting = self.avds[idx].state, terminatedProc.terminationStatus != 0 {
                             self.avdLaunchErrors[avd.name] = Self.diagnoseEmulatorFailure(
@@ -379,7 +381,9 @@ extension DroidBoxStore {
                     return
                 }
                 await refreshAVDs()
-                schedulePostBootLocaleIfNeeded(for: avd.name, launchConfig: launchConfig)
+            }
+            if option == .scrcpy {
+                scheduleScrcpyLaunch(for: avd.name)
             }
         } catch {
             if let idx = avds.firstIndex(where: { $0.name == avd.name }) {
@@ -425,7 +429,7 @@ extension DroidBoxStore {
             break
         case .coldBoot:
             args.append("-no-snapshot-load")
-        case .headless:
+        case .headless, .scrcpy:
             args.append("-no-window")
         case .wipeData:
             args.append("-wipe-data")
@@ -450,21 +454,6 @@ extension DroidBoxStore {
             args.append("-no-snapshot-load")
         }
 
-        if launchConfig.autoApplyLocaleOnBoot {
-            let bootProps: [(String, String)] = [
-                ("persist.sys.locale", launchConfig.sysLocale),
-                ("persist.sys.language", launchConfig.sysLanguage),
-                ("persist.sys.country", launchConfig.sysCountry),
-                ("persist.sys.timezone", launchConfig.sysTimezone)
-            ]
-            for (key, rawValue) in bootProps {
-                let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    args.append(contentsOf: ["-prop", "\(key)=\(trimmed)"])
-                }
-            }
-        }
-
         let extra = launchConfig.extraArgs
             .split(whereSeparator: { $0.isWhitespace })
             .map(String.init)
@@ -474,103 +463,50 @@ extension DroidBoxStore {
         return args
     }
 
-    nonisolated static func postBootLocaleShellCommand(launchConfig: AVDLaunchConfig) -> String? {
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_/.+")
-        func clean(_ s: String) -> String {
-            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-            return String(trimmed.unicodeScalars.filter { allowed.contains($0) })
-        }
-
-        let locale = clean(launchConfig.sysLocale)
-        let language = clean(launchConfig.sysLanguage)
-        let country = clean(launchConfig.sysCountry)
-        let timezone = clean(launchConfig.sysTimezone)
-
-        var cmds: [String] = []
-        if !locale.isEmpty {
-            cmds.append("setprop persist.sys.locale \(locale)")
-            cmds.append("settings put system system_locales \(locale)")
-        }
-        if !language.isEmpty {
-            cmds.append("setprop persist.sys.language \(language)")
-        }
-        if !country.isEmpty {
-            cmds.append("setprop persist.sys.country \(country)")
-        }
-        if !timezone.isEmpty {
-            cmds.append("setprop persist.sys.timezone \(timezone)")
-        }
-        guard !cmds.isEmpty else { return nil }
-        cmds.append("stop; start")
-        return cmds.joined(separator: "; ")
-    }
-
-    private func schedulePostBootLocaleIfNeeded(for avdName: String, launchConfig: AVDLaunchConfig) {
-        localeApplyTasks.removeValue(forKey: avdName)?.cancel()
-        guard launchConfig.autoApplyLocaleOnBoot else { return }
-        let targetLocale = launchConfig.sysLocale.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !targetLocale.isEmpty, Self.postBootLocaleShellCommand(launchConfig: launchConfig) != nil else {
-            return
-        }
-
-        localeApplyTasks[avdName] = Task { [weak self] in
+    private func scheduleScrcpyLaunch(for avdName: String) {
+        scrcpyLaunchTasks.removeValue(forKey: avdName)?.cancel()
+        scrcpyLaunchTasks[avdName] = Task { [weak self] in
             guard let self else { return }
-            defer { Task { @MainActor in self.localeApplyTasks.removeValue(forKey: avdName) } }
+            defer { Task { @MainActor in self.scrcpyLaunchTasks.removeValue(forKey: avdName) } }
 
-            // Poll up to 120s for the AVD to finish booting (sys.boot_completed == 1)
+            if self.scrcpyPath() == nil {
+                let installed = await self.installManagedScrcpy()
+                if Task.isCancelled { return }
+                if !installed {
+                    self.appendLog("scrcpy 下载失败，正在停止无窗口模拟器 \(avdName)...")
+                    if let avd = self.avds.first(where: { $0.name == avdName }) {
+                        await self.stopAVD(avd)
+                    }
+                    return
+                }
+            }
+
+            // Poll up to 120s for the AVD to become reachable via ADB, then attach scrcpy
             for _ in 0..<60 {
                 if Task.isCancelled { return }
                 try? await Task.sleep(for: .seconds(2))
                 if Task.isCancelled { return }
 
-                guard let serial = self.avds.first(where: { $0.name == avdName })?.state.serial else {
+                if self.launchedProcesses[avdName] == nil,
+                   self.avds.first(where: { $0.name == avdName })?.state == .stopped {
+                    return
+                }
+
+                guard let target = self.avds.first(where: { $0.name == avdName })?.adbTarget else {
                     continue
                 }
-                guard let bootRes = await self.runADB(serial: serial, arguments: ["shell", "getprop", "sys.boot_completed"], logCommand: false),
+                guard let bootRes = await self.runADB(serial: target.serial, arguments: ["shell", "getprop", "sys.boot_completed"], logCommand: false),
                       bootRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "1" else {
                     continue
                 }
 
-                await self.applyPostBootLocaleIfNeeded(avdName: avdName, serial: serial, launchConfig: launchConfig)
+                if !self.isMirroring(target) {
+                    self.scrcpyLaunchedAVDBySerial[target.serial] = avdName
+                    self.mirrorDeviceWithScrcpy(target)
+                }
                 return
             }
         }
-    }
-
-    private func applyPostBootLocaleIfNeeded(avdName: String, serial: String, launchConfig: AVDLaunchConfig) async {
-        let targetLocale = launchConfig.sysLocale.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !targetLocale.isEmpty,
-              let shellCmd = Self.postBootLocaleShellCommand(launchConfig: launchConfig),
-              let adbPath = envManager.adbPath(for: storageMode) else { return }
-
-        if let currentRes = await runADB(serial: serial, arguments: ["shell", "getprop", "persist.sys.locale"], logCommand: false) {
-            let currentLocale = currentRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            if currentLocale.caseInsensitiveCompare(targetLocale) == .orderedSame {
-                return
-            }
-        }
-
-        let env = envManager.buildEnvironment(for: storageMode)
-        appendLog("$ adb -s \(serial) root (auto locale -> \(targetLocale))")
-        guard let rootRes = try? await runner.run(executablePath: adbPath, arguments: ["-s", serial, "root"], environment: env) else {
-            return
-        }
-        let rootOut = rootRes.combinedOutput.lowercased()
-        if rootRes.exitCode != 0 || rootOut.contains("cannot run as root") {
-            appendLog("跳过自动切换语言：\(avdName) 为非 root 镜像 (如 Google Play)，请使用调试面板「语言设置」快捷切换。")
-            return
-        }
-
-        _ = try? await runner.run(executablePath: adbPath, arguments: ["-s", serial, "wait-for-device"], environment: env)
-        try? await Task.sleep(for: .milliseconds(500))
-
-        appendLog("$ adb -s \(serial) shell \"\(shellCmd)\"")
-        _ = await runADB(serial: serial, arguments: ["shell", shellCmd], logCommand: false)
-        showToast(L10n.pick(
-            "已自动切换 \(avdName) 为 \(targetLocale)，正在刷新界面...",
-            "Applied \(targetLocale) to \(avdName), reloading UI...",
-            language: appLanguage
-        ))
     }
 
     func loadLaunchConfig(for avdName: String) -> AVDLaunchConfig {
@@ -635,13 +571,19 @@ extension DroidBoxStore {
     }
 
     func stopAVD(_ avd: AVDDevice) async {
-        localeApplyTasks.removeValue(forKey: avd.name)?.cancel()
+        scrcpyLaunchTasks.removeValue(forKey: avd.name)?.cancel()
         guard let serial = avd.state.serial, let adbPath = envManager.adbPath(for: storageMode) else {
             launchedProcesses[avd.name]?.terminate()
             launchedProcesses.removeValue(forKey: avd.name)
             await refreshAVDs()
             return
         }
+
+        scrcpyLaunchedAVDBySerial.removeValue(forKey: serial)
+        if let scrcpyProc = scrcpyProcesses.removeValue(forKey: serial), scrcpyProc.isRunning {
+            scrcpyProc.terminate()
+        }
+        activeScrcpySerials.remove(serial)
 
         if let idx = avds.firstIndex(where: { $0.name == avd.name }) {
             avds[idx].state = .stopping

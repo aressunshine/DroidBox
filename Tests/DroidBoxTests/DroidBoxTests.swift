@@ -110,42 +110,11 @@ final class DroidBoxTests: XCTestCase {
             gpuOverride: "swiftshader_indirect",
             noAudio: true,
             noSnapshotLoad: true,
-            extraArgs: "-verbose",
-            sysLocale: "zh-CN",
-            sysLanguage: "zh",
-            sysCountry: "CN",
-            sysTimezone: "Asia/Shanghai"
+            extraArgs: "-timezone Asia/Shanghai"
         )
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(AVDLaunchConfig.self, from: data)
         XCTAssertEqual(decoded, original)
-
-        let legacyJSON = #"{"httpProxy":"127.0.0.1:8888","noAudio":true}"#.data(using: .utf8)!
-        let legacyDecoded = try JSONDecoder().decode(AVDLaunchConfig.self, from: legacyJSON)
-        XCTAssertEqual(legacyDecoded.httpProxy, "127.0.0.1:8888")
-        XCTAssertTrue(legacyDecoded.noAudio)
-        XCTAssertEqual(legacyDecoded.sysLocale, "zh-CN")
-        XCTAssertEqual(legacyDecoded.sysLanguage, "zh")
-        XCTAssertEqual(legacyDecoded.sysCountry, "CN")
-        XCTAssertEqual(legacyDecoded.sysTimezone, "Asia/Shanghai")
-
-        let args = DroidBoxStore.emulatorLaunchArguments(for: "Pixel_8", option: .coldBoot, launchConfig: original)
-        XCTAssertTrue(args.contains("-no-snapshot-load"))
-        XCTAssertTrue(args.contains("persist.sys.locale=zh-CN"))
-        XCTAssertTrue(args.contains("persist.sys.language=zh"))
-        XCTAssertTrue(args.contains("persist.sys.country=CN"))
-        XCTAssertTrue(args.contains("persist.sys.timezone=Asia/Shanghai"))
-
-        let shellCmd = DroidBoxStore.postBootLocaleShellCommand(launchConfig: original)
-        XCTAssertNotNil(shellCmd)
-        XCTAssertTrue(shellCmd?.contains("setprop persist.sys.locale zh-CN") == true)
-        XCTAssertTrue(shellCmd?.contains("setprop persist.sys.timezone Asia/Shanghai") == true)
-        XCTAssertTrue(shellCmd?.hasSuffix("stop; start") == true)
-
-        var disabledConfig = original
-        disabledConfig.autoApplyLocaleOnBoot = false
-        let disabledArgs = DroidBoxStore.emulatorLaunchArguments(for: "Pixel_8", option: .normal, launchConfig: disabledConfig)
-        XCTAssertFalse(disabledArgs.contains("-prop"))
     }
 
     func testEnvironmentAndStorageModels() {
@@ -298,6 +267,12 @@ final class DroidBoxTests: XCTestCase {
             DroidBoxStore.parseIncomingURL(URL(string: "droidbox://start?avd=pixel_35&option=cold")!),
             .start(avdName: "pixel_35", option: .coldBoot)
         )
+        XCTAssertEqual(
+            DroidBoxStore.parseIncomingURL(URL(string: "droidbox://start?avd=pixel_35&option=scrcpy")!),
+            .start(avdName: "pixel_35", option: .scrcpy)
+        )
+        let scrcpyArgs = DroidBoxStore.emulatorLaunchArguments(for: "pixel_35", option: .scrcpy, launchConfig: AVDLaunchConfig())
+        XCTAssertTrue(scrcpyArgs.contains("-no-window"))
         XCTAssertEqual(
             DroidBoxStore.parseIncomingURL(URL(string: "droidbox://stop?avd=pixel_35")!),
             .stop(avdName: "pixel_35")
@@ -1042,6 +1017,16 @@ final class DroidBoxStoreMockTests: XCTestCase {
 
         let armURL = EnvironmentManager.parseScrcpyReleaseAssetURL(from: json, isArm64: true)
         XCTAssertEqual(armURL?.absoluteString, "https://example.com/macos-arm64.tar.gz")
+
+        let redirectURL = URL(string: "https://github.com/Genymobile/scrcpy/releases/tag/v3.2")!
+        XCTAssertEqual(
+            EnvironmentManager.parseScrcpyAssetURL(fromRedirectURL: redirectURL, isArm64: true)?.absoluteString,
+            "https://github.com/Genymobile/scrcpy/releases/download/v3.2/scrcpy-macos-aarch64-v3.2.tar.gz"
+        )
+        XCTAssertEqual(
+            EnvironmentManager.parseScrcpyAssetURL(fromRedirectURL: redirectURL, isArm64: false)?.absoluteString,
+            "https://github.com/Genymobile/scrcpy/releases/download/v3.2/scrcpy-macos-x86_64-v3.2.tar.gz"
+        )
 
         let x86URL = EnvironmentManager.parseScrcpyReleaseAssetURL(from: json, isArm64: false)
         XCTAssertEqual(x86URL?.absoluteString, "https://example.com/macos-x86_64.tar.gz")

@@ -905,15 +905,29 @@ extension DroidBoxStore {
     func installManagedScrcpy() async -> Bool {
         guard !isInstallingScrcpy else { return false }
         isInstallingScrcpy = true
-        defer { isInstallingScrcpy = false }
+        scrcpyInstallProgress = 0
+        scrcpyInstallStatus = L10n.pick("正在准备下载 scrcpy...", "Preparing scrcpy download...", language: appLanguage)
+        defer {
+            isInstallingScrcpy = false
+            scrcpyInstallProgress = 0
+            scrcpyInstallStatus = ""
+        }
 
         do {
-            try await envManager.downloadAndInstallScrcpy(runner: runner) { [weak self] msg in
-                Task { @MainActor in
-                    self?.appendLog(msg)
-                    self?.showToast(msg)
+            try await envManager.downloadAndInstallScrcpy(
+                runner: runner,
+                onStatus: { [weak self] msg in
+                    Task { @MainActor in
+                        self?.scrcpyInstallStatus = msg
+                        self?.appendLog(msg)
+                    }
+                },
+                onProgress: { [weak self] progress in
+                    Task { @MainActor in
+                        self?.scrcpyInstallProgress = progress
+                    }
                 }
-            }
+            )
             appendLog("$ scrcpy 已安装到 \(envManager.isolatedScrcpyURL.path)")
             showToast(L10n.pick("scrcpy 准备就绪", "scrcpy is ready"))
             return true
@@ -925,6 +939,7 @@ extension DroidBoxStore {
     }
 
     func stopMirroring(_ target: ADBTarget) {
+        scrcpyLaunchedAVDBySerial.removeValue(forKey: target.serial)
         if let proc = scrcpyProcesses[target.serial], proc.isRunning {
             proc.terminate()
         }
@@ -949,12 +964,41 @@ extension DroidBoxStore {
         }
     }
 
+    func toggleScrcpyAlwaysOnTop(for target: ADBTarget) {
+        scrcpyAlwaysOnTop.toggle()
+        UserDefaults.standard.set(scrcpyAlwaysOnTop, forKey: "droidbox.scrcpyAlwaysOnTop")
+        guard isMirroring(target), let scrcpy = scrcpyPath() else { return }
+        if let oldProc = scrcpyProcesses.removeValue(forKey: target.serial), oldProc.isRunning {
+            oldProc.terminate()
+        }
+        launchScrcpy(executablePath: scrcpy, for: target)
+        showToast(scrcpyAlwaysOnTop
+                  ? L10n.pick("scrcpy 窗口已置顶", "scrcpy window pinned on top")
+                  : L10n.pick("已取消 scrcpy 窗口置顶", "scrcpy window unpinned"))
+    }
+
     private func launchScrcpy(executablePath scrcpy: String, for target: ADBTarget) {
         var env = envManager.buildEnvironment(for: storageMode)
         if let serverPath = envManager.scrcpyServerPath(nextTo: scrcpy) {
             env["SCRCPY_SERVER_PATH"] = serverPath
         }
-        let args = ["-s", target.serial, "--window-title", target.displayName, "--stay-awake"]
+        var args = [
+            "-s", target.serial,
+            "--window-title", target.displayName,
+            "--stay-awake",
+            "--max-fps=60",
+            "--render-driver=metal"
+        ]
+        if target.isEmulator {
+            args.append(contentsOf: [
+                "--max-size=1280",
+                "--video-bit-rate=4M",
+                "--no-audio"
+            ])
+        }
+        if scrcpyAlwaysOnTop {
+            args.append("--always-on-top")
+        }
         appendLog("$ scrcpy \(args.joined(separator: " "))")
         do {
             let proc = try runner.launchDetached(executablePath: scrcpy, arguments: args, environment: env) { [weak self] line in
@@ -962,10 +1006,17 @@ extension DroidBoxStore {
             }
             scrcpyProcesses[target.serial] = proc
             activeScrcpySerials.insert(target.serial)
-            proc.terminationHandler = { [weak self] _ in
+            proc.terminationHandler = { [weak self] terminatedProc in
                 Task { @MainActor in
-                    self?.scrcpyProcesses.removeValue(forKey: target.serial)
-                    self?.activeScrcpySerials.remove(target.serial)
+                    guard let self, self.scrcpyProcesses[target.serial] === terminatedProc else { return }
+                    self.scrcpyProcesses.removeValue(forKey: target.serial)
+                    self.activeScrcpySerials.remove(target.serial)
+                    if let avdName = self.scrcpyLaunchedAVDBySerial.removeValue(forKey: target.serial),
+                       let avd = self.avds.first(where: { $0.name == avdName }),
+                       avd.state.isRunning {
+                        self.appendLog("scrcpy 窗口已关闭，正在关闭模拟器 \(avdName)...")
+                        await self.stopAVD(avd)
+                    }
                 }
             }
             showToast(L10n.pick("已启动 scrcpy 投屏: \(target.displayName)", "Launched scrcpy: \(target.displayName)"))

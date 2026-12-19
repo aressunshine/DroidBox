@@ -335,7 +335,8 @@ final class EnvironmentManager: @unchecked Sendable {
     func downloadFileWithResume(
         from originalURL: URL,
         cacheKey: String,
-        onStatus: @Sendable (String) -> Void
+        onStatus: @Sendable (String) -> Void,
+        onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> URL {
         let fm = FileManager.default
         let targetURL = Self.rewriteDownloadURL(originalURL, config: downloadConfig)
@@ -390,10 +391,12 @@ final class EnvironmentManager: @unchecked Sendable {
                 try handle.write(contentsOf: buffer)
                 receivedBytes += Int64(buffer.count)
                 buffer.removeAll(keepingCapacity: true)
-                if receivedBytes - lastReportedBytes >= 1_048_576 {
+                if receivedBytes - lastReportedBytes >= 262_144 {
                     lastReportedBytes = receivedBytes
                     if totalExpected > 0 {
-                        let pct = Int(Double(receivedBytes) / Double(totalExpected) * 100)
+                        let fraction = min(1.0, max(0.0, Double(receivedBytes) / Double(totalExpected)))
+                        let pct = Int(fraction * 100)
+                        onProgress?(fraction)
                         onStatus("正在下载 \(targetURL.lastPathComponent) (\(StorageBreakdown.format(receivedBytes)) / \(StorageBreakdown.format(totalExpected)) · \(pct)%)")
                     } else {
                         onStatus("正在下载 \(targetURL.lastPathComponent) (\(StorageBreakdown.format(receivedBytes)))")
@@ -403,7 +406,9 @@ final class EnvironmentManager: @unchecked Sendable {
         }
         if !buffer.isEmpty {
             try handle.write(contentsOf: buffer)
+            receivedBytes += Int64(buffer.count)
         }
+        onProgress?(1.0)
 
         if fm.fileExists(atPath: finalURL.path) {
             try fm.removeItem(at: finalURL)
@@ -528,7 +533,8 @@ final class EnvironmentManager: @unchecked Sendable {
     func downloadAndInstallCmdlineTools(
         to sdkURL: URL,
         runner: any CLIRunning,
-        onStatus: @Sendable (String) -> Void
+        onStatus: @Sendable (String) -> Void,
+        onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
         let fm = FileManager.default
         let cmdlineDir = sdkURL.appendingPathComponent("cmdline-tools", isDirectory: true)
@@ -540,7 +546,7 @@ final class EnvironmentManager: @unchecked Sendable {
         // Dynamically resolve the latest commandlinetools-mac-*_latest.zip from Google's repository XML
         onStatus("正在查询最新版 Android Command-line Tools...")
         let downloadURL = await resolveLatestCmdlineToolsURL()
-        let tempZip = try await downloadFileWithResume(from: downloadURL, cacheKey: downloadURL.lastPathComponent, onStatus: onStatus)
+        let tempZip = try await downloadFileWithResume(from: downloadURL, cacheKey: downloadURL.lastPathComponent, onStatus: onStatus, onProgress: onProgress)
         defer { try? fm.removeItem(at: tempZip) }
 
         let stagingDir = fm.temporaryDirectory.appendingPathComponent("droidbox-cmdline-\(UUID().uuidString)", isDirectory: true)
@@ -630,7 +636,8 @@ final class EnvironmentManager: @unchecked Sendable {
     func downloadAndInstallTemurinJDK(
         majorVersion: Int,
         runner: any CLIRunning,
-        onStatus: @Sendable (String) -> Void
+        onStatus: @Sendable (String) -> Void,
+        onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
         if let existing = validIsolatedJDKHome(),
            readJavaMajorVersion(javaHome: existing) == majorVersion {
@@ -645,7 +652,7 @@ final class EnvironmentManager: @unchecked Sendable {
         #endif
 
         let url = URL(string: "https://api.adoptium.net/v3/binary/latest/\(majorVersion)/ga/mac/\(arch)/jdk/hotspot/normal/eclipse")!
-        let tempTarGz = try await downloadFileWithResume(from: url, cacheKey: "temurin-jdk-\(majorVersion)-\(arch).tar.gz", onStatus: onStatus)
+        let tempTarGz = try await downloadFileWithResume(from: url, cacheKey: "temurin-jdk-\(majorVersion)-\(arch).tar.gz", onStatus: onStatus, onProgress: onProgress)
         defer { try? fm.removeItem(at: tempTarGz) }
 
         if fm.fileExists(atPath: isolatedJDKURL.path) {
@@ -709,9 +716,44 @@ final class EnvironmentManager: @unchecked Sendable {
         return nil
     }
 
+    static func parseScrcpyAssetURL(fromRedirectURL url: URL, isArm64: Bool) -> URL? {
+        guard url.path.contains("/releases/tag/") else { return nil }
+        let tag = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tag.isEmpty else { return nil }
+        let archToken = isArm64 ? "macos-aarch64" : "macos-x86_64"
+        return URL(string: "https://github.com/Genymobile/scrcpy/releases/download/\(tag)/scrcpy-\(archToken)-\(tag).tar.gz")
+    }
+
+    private func resolveLatestScrcpyAssetURL(isArm64: Bool) async throws -> URL? {
+        let session = makeConfiguredURLSession()
+
+        // 1. Try GitHub REST API first
+        var apiReq = URLRequest(url: URL(string: "https://api.github.com/repos/Genymobile/scrcpy/releases/latest")!)
+        apiReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        apiReq.setValue("DroidBox", forHTTPHeaderField: "User-Agent")
+        if let (data, response) = try? await session.data(for: apiReq),
+           (response as? HTTPURLResponse)?.statusCode == 200,
+           let apiURL = Self.parseScrcpyReleaseAssetURL(from: data, isArm64: isArm64) {
+            return apiURL
+        }
+
+        // 2. Fallback to GitHub web redirect (avoids unauthenticated api.github.com 60 req/hr rate limits)
+        var headReq = URLRequest(url: URL(string: "https://github.com/Genymobile/scrcpy/releases/latest")!)
+        headReq.httpMethod = "HEAD"
+        headReq.setValue("DroidBox", forHTTPHeaderField: "User-Agent")
+        let (_, headResponse) = try await session.data(for: headReq)
+        if let finalURL = headResponse.url,
+           let redirectURL = Self.parseScrcpyAssetURL(fromRedirectURL: finalURL, isArm64: isArm64) {
+            return redirectURL
+        }
+
+        return nil
+    }
+
     func downloadAndInstallScrcpy(
         runner: any CLIRunning,
-        onStatus: @Sendable (String) -> Void
+        onStatus: @Sendable (String) -> Void,
+        onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
         if isolatedScrcpyExecutablePath() != nil {
             return
@@ -719,24 +761,19 @@ final class EnvironmentManager: @unchecked Sendable {
 
         let fm = FileManager.default
         onStatus("正在查询最新版 scrcpy...")
-        var req = URLRequest(url: URL(string: "https://api.github.com/repos/Genymobile/scrcpy/releases/latest")!)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("DroidBox", forHTTPHeaderField: "User-Agent")
-
-        let (data, _) = try await makeConfiguredURLSession().data(for: req)
         #if arch(arm64)
         let isArm64 = true
         #else
         let isArm64 = false
         #endif
 
-        guard let assetURL = Self.parseScrcpyReleaseAssetURL(from: data, isArm64: isArm64) else {
+        guard let assetURL = try await resolveLatestScrcpyAssetURL(isArm64: isArm64) else {
             throw NSError(domain: "DroidBox", code: -1, userInfo: [
                 NSLocalizedDescriptionKey: "未找到适配当前架构的 scrcpy macOS 安装包"
             ])
         }
 
-        let tempTarGz = try await downloadFileWithResume(from: assetURL, cacheKey: assetURL.lastPathComponent, onStatus: onStatus)
+        let tempTarGz = try await downloadFileWithResume(from: assetURL, cacheKey: assetURL.lastPathComponent, onStatus: onStatus, onProgress: onProgress)
         defer { try? fm.removeItem(at: tempTarGz) }
 
         let stagingDir = fm.temporaryDirectory.appendingPathComponent("droidbox-scrcpy-\(UUID().uuidString)", isDirectory: true)

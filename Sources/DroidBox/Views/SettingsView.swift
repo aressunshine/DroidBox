@@ -236,6 +236,35 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.bordered)
                     .disabled(!store.envStatus.hasPlatformTools)
+
+                    if !store.hasScrcpy || store.isInstallingScrcpy {
+                        Button {
+                            Task { _ = await store.installManagedScrcpy() }
+                        } label: {
+                            if store.isInstallingScrcpy {
+                                let pct = Int(store.scrcpyInstallProgress * 100)
+                                Text(pct > 0
+                                     ? L10n.pick("下载中 \(pct)%", "Downloading \(pct)%", language: lang)
+                                     : L10n.pick("下载 scrcpy...", "Downloading scrcpy...", language: lang))
+                            } else {
+                                Text(L10n.pick("下载 scrcpy", "Download scrcpy", language: lang))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(store.isInstallingScrcpy)
+                    }
+                }
+            }
+
+            if store.isInstallingScrcpy {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: store.scrcpyInstallProgress)
+                        .progressViewStyle(.linear)
+                    if !store.scrcpyInstallStatus.isEmpty {
+                        Text(store.scrcpyInstallStatus)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
@@ -268,6 +297,15 @@ struct SettingsView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(store.envStatus.hasPlatformTools ? .green : .secondary)
+
+                Label(
+                    store.hasScrcpy
+                    ? L10n.pick("scrcpy 就绪", "scrcpy Ready", language: lang)
+                    : L10n.pick("scrcpy 未安装", "scrcpy Not Installed", language: lang),
+                    systemImage: store.hasScrcpy ? "checkmark.circle.fill" : "xmark.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(store.hasScrcpy ? .green : .secondary)
             }
         }
         .padding(18)
