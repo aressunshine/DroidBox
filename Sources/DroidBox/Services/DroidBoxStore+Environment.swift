@@ -498,6 +498,45 @@ extension DroidBoxStore {
         }
     }
 
+    func acceptAllSDKLicenses() async -> Bool {
+        guard envStatus.hasJava, let sdkManager = envManager.sdkManagerPath(for: storageMode) else {
+            showToast(L10n.pick("未找到 sdkmanager 或 Java 环境", "sdkmanager or Java not found", language: appLanguage))
+            return false
+        }
+        let env = envManager.buildEnvironment(for: storageMode)
+        appendLog("$ yes | sdkmanager --licenses")
+        do {
+            let res = try await runner.run(
+                executablePath: sdkManager,
+                arguments: ["--licenses"],
+                environment: env,
+                autoAcceptLicenses: true
+            ) { [weak self] line in
+                Task { @MainActor in self?.appendLog(line) }
+            }
+            if res.exitCode == 0 {
+                showToast(L10n.pick("已静默确认全部 Android SDK 协议", "Accepted all Android SDK licenses", language: appLanguage))
+                return true
+            }
+            showToast(L10n.pick("SDK 协议确认失败", "Failed to accept SDK licenses", language: appLanguage))
+            return false
+        } catch {
+            showToast(L10n.pick("SDK 协议确认失败: \(error.localizedDescription)", "Failed: \(error.localizedDescription)", language: appLanguage))
+            return false
+        }
+    }
+
+    func checkCrossPlatformEnvironment() async -> String {
+        var lines: [String] = []
+        lines.append("SDK: \(envStatus.hasAndroidCLI ? "✓" : "✗") (\(currentSDKPath))")
+        lines.append("ADB: \(envStatus.hasPlatformTools ? "✓" : "✗") · Java: \(envStatus.hasJava ? "✓" : "✗")")
+        if let res = try? await runner.run(executablePath: "/bin/zsh", arguments: ["-lc", "which flutter || true"], environment: envManager.buildEnvironment(for: storageMode)) {
+            let flutterPath = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            lines.append("Flutter: \(flutterPath.isEmpty ? L10n.pick("未检测到 (PATH)", "Not in PATH", language: appLanguage) : "✓ \(flutterPath)")")
+        }
+        return lines.joined(separator: "  |  ")
+    }
+
 
     // MARK: - Phase 2: Environment Repair, Batch Ops & Device Simulation
 

@@ -204,6 +204,20 @@ extension DroidBoxStore {
         }
     }
 
+    func generateWorkflowWithAI(instruction: String) async throws -> (name: String?, steps: [AutomationWorkflowStep]) {
+        let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NSError(domain: "DroidBoxAI", code: -1, userInfo: [
+                NSLocalizedDescriptionKey: L10n.pick("请输入流水线描述", "Please enter a workflow description", language: appLanguage)
+            ])
+        }
+        return try await AIDiagnosticsService.generateWorkflow(
+            config: aiConfig,
+            instruction: trimmed,
+            session: envManager.makeConfiguredURLSession()
+        )
+    }
+
     func setMenuBarFavoritesOnly(_ value: Bool) {
         menuBarFavoritesOnly = value
         UserDefaults.standard.set(value, forKey: "droidbox.menuBarFavoritesOnly")

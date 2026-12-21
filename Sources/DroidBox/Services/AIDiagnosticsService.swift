@@ -49,7 +49,13 @@ enum AIDiagnosticsService {
         SecItemAdd(addQuery as CFDictionary, nil)
     }
 
-    static func buildChatRequest(endpoint: String, model: String, apiKey: String, prompt: String) -> URLRequest? {
+    static func buildChatRequest(
+        endpoint: String,
+        model: String,
+        apiKey: String,
+        prompt: String,
+        systemPrompt: String = "You are a senior Android & macOS emulator debugging expert. Analyze the crash/error logs concisely: 1) Root Cause, 2) Key Evidence, 3) Actionable Fix Steps."
+    ) -> URLRequest? {
         guard let url = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             return nil
         }
@@ -68,7 +74,7 @@ enum AIDiagnosticsService {
             "messages": [
                 [
                     "role": "system",
-                    "content": "You are a senior Android & macOS emulator debugging expert. Analyze the crash/error logs concisely: 1) Root Cause, 2) Key Evidence, 3) Actionable Fix Steps."
+                    "content": systemPrompt
                 ],
                 [
                     "role": "user",
@@ -132,5 +138,113 @@ enum AIDiagnosticsService {
             ])
         }
         return content
+    }
+
+    private struct GeneratedWorkflowPayload: Decodable {
+        struct RawStep: Decodable {
+            var kind: String
+            var value: String?
+        }
+        var name: String?
+        var steps: [RawStep]
+    }
+
+    static func parseWorkflowResponse(content: String) -> (name: String?, steps: [AutomationWorkflowStep])? {
+        var cleaned = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("```") {
+            let lines = cleaned.components(separatedBy: .newlines)
+            let stripped = lines.dropFirst().reversed().drop(while: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }).reversed()
+            cleaned = stripped.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if let data = cleaned.data(using: .utf8),
+           let payload = try? JSONDecoder().decode(GeneratedWorkflowPayload.self, from: data) {
+            let steps = payload.steps.compactMap { raw -> AutomationWorkflowStep? in
+                guard let kind = AutomationStepKind(rawValue: raw.kind) else { return nil }
+                return AutomationWorkflowStep(kind: kind, value: kind.requiresValue ? (raw.value ?? "") : "")
+            }
+            if !steps.isEmpty {
+                return (payload.name?.trimmingCharacters(in: .whitespacesAndNewlines), steps)
+            }
+        }
+
+        if let start = cleaned.firstIndex(of: "{"),
+           let end = cleaned.lastIndex(of: "}"),
+           start <= end,
+           let data = String(cleaned[start...end]).data(using: .utf8),
+           let payload = try? JSONDecoder().decode(GeneratedWorkflowPayload.self, from: data) {
+            let steps = payload.steps.compactMap { raw -> AutomationWorkflowStep? in
+                guard let kind = AutomationStepKind(rawValue: raw.kind) else { return nil }
+                return AutomationWorkflowStep(kind: kind, value: kind.requiresValue ? (raw.value ?? "") : "")
+            }
+            if !steps.isEmpty {
+                return (payload.name?.trimmingCharacters(in: .whitespacesAndNewlines), steps)
+            }
+        }
+
+        if let start = cleaned.firstIndex(of: "["),
+           let end = cleaned.lastIndex(of: "]"),
+           start <= end,
+           let data = String(cleaned[start...end]).data(using: .utf8),
+           let rawSteps = try? JSONDecoder().decode([GeneratedWorkflowPayload.RawStep].self, from: data) {
+            let steps = rawSteps.compactMap { raw -> AutomationWorkflowStep? in
+                guard let kind = AutomationStepKind(rawValue: raw.kind) else { return nil }
+                return AutomationWorkflowStep(kind: kind, value: kind.requiresValue ? (raw.value ?? "") : "")
+            }
+            if !steps.isEmpty {
+                return (nil, steps)
+            }
+        }
+
+        return nil
+    }
+
+    static func generateWorkflow(
+        config: AIConfig,
+        instruction: String,
+        session: URLSession
+    ) async throws -> (name: String?, steps: [AutomationWorkflowStep]) {
+        let systemPrompt = """
+        Convert the user's Android automation instruction into JSON ONLY (no prose, no markdown).
+        Output format: {"name":"Short Name","steps":[{"kind":"<kind>","value":"<value>"}]}.
+        Allowed kinds and value formats:
+        - clearData: package name (e.g. "com.example.app")
+        - installAPK: local apk path
+        - setDarkMode: "true" or "false"
+        - setProxy: "host:port" or "" to clear
+        - openDeepLink: URI (e.g. "myapp://home")
+        - takeScreenshot: ""
+        - waitSeconds: seconds string (e.g. "2")
+        - shellCommand: adb shell command (e.g. "am start -a android.settings.SETTINGS")
+        - grantPermission: "<package> <permission>"
+        - tapCoordinates: "x,y"
+        - inputText: text string
+        """
+        guard let request = buildChatRequest(
+            endpoint: config.endpoint,
+            model: config.model,
+            apiKey: config.apiKey,
+            prompt: instruction,
+            systemPrompt: systemPrompt
+        ) else {
+            throw NSError(domain: "DroidBoxAI", code: -1, userInfo: [
+                NSLocalizedDescriptionKey: "无效的 AI Endpoint URL"
+            ])
+        }
+
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let errText = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            throw NSError(domain: "DroidBoxAI", code: http.statusCode, userInfo: [
+                NSLocalizedDescriptionKey: "AI 请求失败 (HTTP \(http.statusCode)): \(errText.prefix(240))"
+            ])
+        }
+        guard let content = parseChatResponse(data: data),
+              let parsed = parseWorkflowResponse(content: content) else {
+            throw NSError(domain: "DroidBoxAI", code: -2, userInfo: [
+                NSLocalizedDescriptionKey: "未能从模型响应中解析出有效的流水线步骤"
+            ])
+        }
+        return parsed
     }
 }

@@ -567,6 +567,58 @@ extension DroidBoxStore {
         }
     }
 
+    /// Captures a screenshot wrapped in a device bezel frame with OS/resolution/activity watermark.
+    @discardableResult
+    func takeFramedScreenshot(of target: ADBTarget) async -> URL? {
+        guard let adbPath = envManager.adbPath(for: storageMode) else { return nil }
+        let env = envManager.buildEnvironment(for: storageMode)
+        let rawTempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("droidbox-raw-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: rawTempURL) }
+
+        let shellCmd = "\"\(adbPath)\" -s \(target.serial) exec-out screencap -p > \"\(rawTempURL.path)\""
+        guard let capRes = try? await runner.run(executablePath: "/bin/zsh", arguments: ["-c", shellCmd], environment: env),
+              capRes.exitCode == 0 else {
+            showToast(L10n.pick("带壳截屏失败", "Framed screenshot failed", language: appLanguage))
+            return nil
+        }
+
+        async let sizeRes = runADB(serial: target.serial, arguments: ["shell", "wm", "size"], logCommand: false)
+        async let verRes = runADB(serial: target.serial, arguments: ["shell", "getprop", "ro.build.version.release"], logCommand: false)
+        async let activityRes = runADB(serial: target.serial, arguments: ["shell", "dumpsys", "activity", "activities"], logCommand: false)
+
+        let rawSize = await sizeRes?.stdout ?? ""
+        let resolution = rawSize
+            .components(separatedBy: .newlines)
+            .last(where: { $0.contains("size:") })?
+            .components(separatedBy: "size:")
+            .last?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let androidVersion = (await verRes?.stdout ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let fgActivity = Self.parseForegroundActivity(from: await activityRes?.stdout ?? "") ?? ""
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let safeName = target.displayName.replacingOccurrences(of: " ", with: "_")
+        let outURL = outputDirectoryURL().appendingPathComponent("Framed_\(safeName)_\(formatter.string(from: Date())).png")
+
+        let metadata = ScreenshotComposer.Metadata(
+            deviceName: target.displayName,
+            serial: target.serial,
+            resolution: resolution,
+            androidVersion: androidVersion,
+            foregroundActivity: fgActivity
+        )
+        if ScreenshotComposer.composeFramedScreenshot(rawImageURL: rawTempURL, outputURL: outURL, metadata: metadata) {
+            appendLog("$ 保存带壳水印截图 -> \(outURL.path)")
+            showToast(L10n.pick("带壳截图已保存: \(outURL.lastPathComponent)", "Saved framed screenshot: \(outURL.lastPathComponent)", language: appLanguage))
+            return outURL
+        } else {
+            showToast(L10n.pick("生成带壳截图失败", "Failed to compose framed screenshot", language: appLanguage))
+            return nil
+        }
+    }
+
     /// Captures a PNG screenshot on `target` and returns its saved file URL on success.
     func takeScreenshotFile(of target: ADBTarget, filePrefix: String = "DroidBox") async -> URL? {
         guard let adbPath = envManager.adbPath(for: storageMode) else { return nil }
@@ -935,6 +987,64 @@ extension DroidBoxStore {
             appendLog("错误: \(error.localizedDescription)")
             showToast(L10n.pick("下载 scrcpy 失败: \(error.localizedDescription)", "Failed to install scrcpy: \(error.localizedDescription)"))
             return false
+        }
+    }
+
+    nonisolated static func parseReversePorts(from output: String) -> Set<Int> {
+        var ports: Set<Int> = []
+        for line in output.components(separatedBy: .newlines) {
+            for token in line.split(whereSeparator: { $0.isWhitespace }) {
+                let s = String(token)
+                if s.hasPrefix("tcp:"), let port = Int(s.dropFirst(4)) {
+                    ports.insert(port)
+                }
+            }
+        }
+        return ports
+    }
+
+    func isReversePortActive(_ port: Int, on target: ADBTarget) async -> Bool {
+        guard let res = await runADB(serial: target.serial, arguments: ["reverse", "--list"], logCommand: false),
+              res.exitCode == 0 else {
+            return false
+        }
+        return Self.parseReversePorts(from: res.stdout).contains(port)
+    }
+
+    func setReversePort(_ port: Int, enabled: Bool, on target: ADBTarget) async -> Bool {
+        let args = enabled
+            ? ["reverse", "tcp:\(port)", "tcp:\(port)"]
+            : ["reverse", "--remove", "tcp:\(port)"]
+        let res = await runADB(serial: target.serial, arguments: args)
+        let ok = res?.exitCode == 0
+        if ok {
+            showToast(enabled
+                      ? L10n.pick("已开启 tcp:\(port) 端口转发", "Enabled tcp:\(port) reverse", language: appLanguage)
+                      : L10n.pick("已关闭 tcp:\(port) 端口转发", "Removed tcp:\(port) reverse", language: appLanguage))
+        } else {
+            showToast(L10n.pick("端口转发操作失败", "Reverse port command failed", language: appLanguage))
+        }
+        return ok
+    }
+
+    nonisolated static func foldableStateADBArguments(stateCode: Int?) -> [String] {
+        if let stateCode {
+            return ["shell", "cmd", "device_state", "state", "\(stateCode)"]
+        }
+        return ["shell", "cmd", "device_state", "reset"]
+    }
+
+    func setFoldablePosture(stateCode: Int?, label: String, on target: ADBTarget) async {
+        let res = await runADB(serial: target.serial, arguments: Self.foldableStateADBArguments(stateCode: stateCode))
+        showToast(res?.exitCode == 0
+                  ? L10n.pick("已切换折叠屏姿态: \(label)", "Switched foldable posture: \(label)", language: appLanguage)
+                  : L10n.pick("切换姿态失败（设备可能不支持 device_state）", "Failed to switch posture", language: appLanguage))
+    }
+
+    func sendWearRotaryScroll(delta: Int, on target: ADBTarget) async {
+        let res = await runADB(serial: target.serial, arguments: ["shell", "input", "rotary_scroll", "\(delta)"])
+        if res?.exitCode != 0 {
+            showToast(L10n.pick("表冠滚动指令执行失败", "Rotary scroll failed", language: appLanguage))
         }
     }
 

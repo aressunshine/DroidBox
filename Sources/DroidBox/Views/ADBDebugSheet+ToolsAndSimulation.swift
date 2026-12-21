@@ -44,6 +44,14 @@ extension ADBDebugSheet {
                     .buttonStyle(.bordered)
 
                     Button {
+                        Task { _ = await store.takeFramedScreenshot(of: target) }
+                    } label: {
+                        Label(L10n.pick("带壳水印截屏", "Framed Shot", language: lang), systemImage: "iphone.badge.play")
+                    }
+                    .buttonStyle(.bordered)
+                    .help(L10n.pick("生成带手机外壳与设备参数水印的截图", "Capture screenshot with device shell & metadata watermark", language: lang))
+
+                    Button {
                         Task { await store.toggleScreenRecord(for: target) }
                     } label: {
                         let recording = store.recordingSerials.contains(target.serial)
@@ -149,6 +157,61 @@ extension ADBDebugSheet {
                     keyButton(L10n.pick("电源键 (Power)", "Power", language: lang), keyCode: "26")
                     keyButton(L10n.pick("音量+", "Vol+", language: lang), keyCode: "24")
                     keyButton(L10n.pick("音量-", "Vol-", language: lang), keyCode: "25")
+                }
+                .padding(8)
+            }
+
+            GroupBox(L10n.pick("多形态设备专属控制 (折叠屏 / Wear OS / TV)", "Form-Factor Controls (Foldable / Wear OS / TV)", language: lang)) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Text(L10n.pick("折叠屏:", "Foldable:", language: lang))
+                            .font(.caption.weight(.medium))
+                            .frame(width: 68, alignment: .leading)
+                        Button(L10n.pick("展开", "Opened", language: lang)) {
+                            Task { await store.setFoldablePosture(stateCode: 2, label: "展开", on: target) }
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        Button(L10n.pick("半折", "Half-Opened", language: lang)) {
+                            Task { await store.setFoldablePosture(stateCode: 1, label: "半折", on: target) }
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        Button(L10n.pick("闭合", "Closed", language: lang)) {
+                            Task { await store.setFoldablePosture(stateCode: 0, label: "闭合", on: target) }
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        Button(L10n.pick("恢复默认", "Reset", language: lang)) {
+                            Task { await store.setFoldablePosture(stateCode: nil, label: "默认", on: target) }
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                    }
+
+                    HStack(spacing: 8) {
+                        Text("Wear OS:")
+                            .font(.caption.weight(.medium))
+                            .frame(width: 68, alignment: .leading)
+                        Button(L10n.pick("表冠顺时针", "Crown +", language: lang)) {
+                            Task { await store.sendWearRotaryScroll(delta: 1, on: target) }
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        Button(L10n.pick("表冠逆时针", "Crown -", language: lang)) {
+                            Task { await store.sendWearRotaryScroll(delta: -1, on: target) }
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        keyButton(L10n.pick("表冠按压", "Stem Home", language: lang), keyCode: "3")
+                        keyButton(L10n.pick("侧边功能键", "Side Button", language: lang), keyCode: "265")
+                    }
+
+                    HStack(spacing: 8) {
+                        Text(L10n.pick("TV/车机:", "TV / Auto:", language: lang))
+                            .font(.caption.weight(.medium))
+                            .frame(width: 68, alignment: .leading)
+                        keyButton("↑", keyCode: "19")
+                        keyButton("↓", keyCode: "20")
+                        keyButton("←", keyCode: "21")
+                        keyButton("→", keyCode: "22")
+                        keyButton(L10n.pick("确认 (OK)", "OK", language: lang), keyCode: "23")
+                        keyButton(L10n.pick("菜单", "Menu", language: lang), keyCode: "82")
+                    }
                 }
                 .padding(8)
             }

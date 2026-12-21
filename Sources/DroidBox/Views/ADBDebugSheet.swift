@@ -76,6 +76,11 @@ struct ADBDebugSheet: View {
     @State var wfSelectedStepKind: AutomationStepKind = .clearData
     @State var wfStepValue: String = ""
     @State var wfDraftSteps: [AutomationWorkflowStep] = []
+    @State var wfAIPrompt: String = ""
+    @State var isGeneratingAIWorkflow: Bool = false
+    @State var rnMetroReverseActive: Bool = false
+    @State var crossPlatformStatusText: String = ""
+    @State var isRunningCrossPlatformAction: Bool = false
 
     // File browser state
     @State var currentRemotePath: String = "/sdcard"

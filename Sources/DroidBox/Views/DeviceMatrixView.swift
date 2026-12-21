@@ -352,6 +352,18 @@ struct DeviceMatrixView: View {
                 Spacer()
 
                 if !store.matrixResults.isEmpty {
+                    Menu(L10n.pick("导出报告", "Export Report", language: lang)) {
+                        Button(L10n.pick("导出 HTML 报告（含截图）", "Export HTML Report (with screenshots)", language: lang)) {
+                            store.exportMatrixReport(format: .html)
+                        }
+                        Button(L10n.pick("导出 Markdown 报告", "Export Markdown Report", language: lang)) {
+                            store.exportMatrixReport(format: .markdown)
+                        }
+                    }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.small)
+                    .fixedSize()
+
                     Button(L10n.pick("打开输出目录", "Open Output Folder", language: lang)) {
                         NSWorkspace.shared.open(store.outputDirectoryURL())
                     }
@@ -536,6 +548,8 @@ private struct MatrixWorkflowBuilderSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name: String = ""
+    @State private var aiPrompt: String = ""
+    @State private var isGeneratingAI: Bool = false
     @State private var selectedKind: AutomationStepKind = .setDarkMode
     @State private var stepValue: String = ""
     @State private var draftSteps: [AutomationWorkflowStep] = []
@@ -574,6 +588,42 @@ private struct MatrixWorkflowBuilderSheet: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draftSteps.isEmpty)
+                    }
+
+                    HStack(spacing: 8) {
+                        TextField(
+                            L10n.pick("AI 描述生成步骤（如：打开设置，等2秒后截屏）", "AI prompt (e.g. open settings, wait 2s, screenshot)", language: lang),
+                            text: $aiPrompt
+                        )
+                        .textFieldStyle(.roundedBorder)
+
+                        Button {
+                            isGeneratingAI = true
+                            let promptText = aiPrompt
+                            Task {
+                                defer { isGeneratingAI = false }
+                                do {
+                                    let generated = try await store.generateWorkflowWithAI(instruction: promptText)
+                                    draftSteps = generated.steps
+                                    if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                       let suggested = generated.name, !suggested.isEmpty {
+                                        name = suggested
+                                    }
+                                    store.showToast(L10n.pick("AI 已生成 \(generated.steps.count) 个步骤", "AI generated \(generated.steps.count) steps", language: lang))
+                                } catch {
+                                    store.showToast(error.localizedDescription)
+                                }
+                            }
+                        } label: {
+                            if isGeneratingAI {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label(L10n.pick("AI 生成", "AI Generate", language: lang), systemImage: "sparkles")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isGeneratingAI || aiPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
                     HStack(spacing: 8) {

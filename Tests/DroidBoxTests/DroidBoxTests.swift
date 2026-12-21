@@ -217,6 +217,13 @@ final class DroidBoxTests: XCTestCase {
 
         XCTAssertEqual(items[2].name, "latest")
         XCTAssertEqual(items[2].fullPath, "/sdcard/latest")
+
+        let revOut = """
+        UsbFfs tcp:8081 tcp:8081
+        localabstract:chrome_devtools_remote tcp:9222 tcp:9222
+        """
+        let ports = DroidBoxStore.parseReversePorts(from: revOut)
+        XCTAssertEqual(ports, [8081, 9222])
     }
 
     func testIsNewerVersion() {
@@ -1202,6 +1209,25 @@ final class DroidBoxStoreMockTests: XCTestCase {
         """.data(using: .utf8)!
         let parsed = AIDiagnosticsService.parseChatResponse(data: respJSON)
         XCTAssertEqual(parsed, "1. Root Cause: NullPointerException in MainActivity.")
+
+        let workflowJSON = """
+        ```json
+        {
+          "name": "Dark Mode Check",
+          "steps": [
+            { "kind": "setDarkMode", "value": "true" },
+            { "kind": "waitSeconds", "value": "2" },
+            { "kind": "takeScreenshot", "value": "" }
+          ]
+        }
+        ```
+        """
+        let wf = AIDiagnosticsService.parseWorkflowResponse(content: workflowJSON)
+        XCTAssertEqual(wf?.name, "Dark Mode Check")
+        XCTAssertEqual(wf?.steps.count, 3)
+        XCTAssertEqual(wf?.steps[0].kind, .setDarkMode)
+        XCTAssertEqual(wf?.steps[1].value, "2")
+        XCTAssertEqual(wf?.steps[2].kind, .takeScreenshot)
     }
 
     func testRunDeviceMatrixConcurrentExecution() async {
@@ -1235,5 +1261,55 @@ final class DroidBoxStoreMockTests: XCTestCase {
 
         store.clearMatrixResults()
         XCTAssertTrue(store.matrixResults.isEmpty)
+    }
+
+    func testFramedScreenshotComposerAndMatrixReportRender() throws {
+        // Create a tiny 100x200 PNG in temp dir
+        let rawURL = FileManager.default.temporaryDirectory.appendingPathComponent("test-raw-\(UUID().uuidString).png")
+        let framedURL = FileManager.default.temporaryDirectory.appendingPathComponent("test-framed-\(UUID().uuidString).png")
+        defer {
+            try? FileManager.default.removeItem(at: rawURL)
+            try? FileManager.default.removeItem(at: framedURL)
+        }
+
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 100,
+            pixelsHigh: 200,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        let pngData = rep.representation(using: .png, properties: [:])!
+        try pngData.write(to: rawURL)
+
+        let meta = ScreenshotComposer.Metadata(
+            deviceName: "Pixel_8",
+            serial: "emulator-5554",
+            resolution: "1080x2400",
+            androidVersion: "15",
+            foregroundActivity: "com.example/.MainActivity"
+        )
+        let ok = ScreenshotComposer.composeFramedScreenshot(rawImageURL: rawURL, outputURL: framedURL, metadata: meta)
+        XCTAssertTrue(ok)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: framedURL.path))
+
+        var item = MatrixDeviceResult(target: ADBTarget(serial: "emulator-5554", displayName: "Pixel_8", isEmulator: true))
+        item.status = .completed
+        item.durationSeconds = 3.2
+        item.performance = AppPerformanceSnapshot(memoryMB: 120.5, cpuPercent: 14.2, totalFrames: 100, jankyFrames: 2)
+        let md = DroidBoxStore.renderMatrixMarkdownReport(results: [item])
+        XCTAssertTrue(md.contains("Pixel_8"))
+        XCTAssertTrue(md.contains("120.5"))
+        let html = DroidBoxStore.renderMatrixHTMLReport(results: [item])
+        XCTAssertTrue(html.contains("DroidBox 多设备并发矩阵测试报告"))
+        XCTAssertTrue(html.contains("120.5 MB"))
+
+        XCTAssertEqual(DroidBoxStore.foldableStateADBArguments(stateCode: 2), ["shell", "cmd", "device_state", "state", "2"])
+        XCTAssertEqual(DroidBoxStore.foldableStateADBArguments(stateCode: nil), ["shell", "cmd", "device_state", "reset"])
     }
 }

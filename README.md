@@ -1,6 +1,21 @@
 # DroidBox
 
+**简体中文** | [English](README.en.md)
+
 轻量级 macOS 原生 Android 模拟器与真机管理工具（基于 SwiftUI 构建），无需安装庞大的 Android Studio 即可完成环境初始化、系统镜像管理、模拟器启停与日常 ADB 调试。
+
+## 界面预览
+
+<table>
+  <tr>
+    <td width="72%"><img src="docs/screenshots/emulators.png" alt="DroidBox 主界面" /></td>
+    <td width="28%"><img src="docs/screenshots/emulator_device.png" alt="Android 模拟器运行中" /></td>
+  </tr>
+  <tr>
+    <td align="center">DroidBox 主界面（模拟器列表与快捷遥控条）</td>
+    <td align="center">已启动的 Android 模拟器（API 36）</td>
+  </tr>
+</table>
 
 ## 快速安装（推荐）
 
@@ -32,29 +47,32 @@ xattr -cr /Applications/DroidBox.app
 
 ### 2. 系统镜像管理
 - 自动匹配当前 Mac 架构（`arm64-v8a` / `x86_64`）的原生加速镜像。
-- 支持按设备形态（手机/折叠、平板、桌面、TV、手表、车机/XR）与类型（Google Play / Google APIs / AOSP / 其他）筛选。
+- 支持按设备形态（手机/折叠、平板、桌面、TV、手表、车机/XR）与分类（全部 / **已下载** / Google Play / Google APIs / AOSP / 其他）筛选。
 - 支持实时下载进度展示、任务取消与已安装镜像一键卸载。
 
 ### 3. 模拟器生命周期与配置
-- **多种启动模式**：常规启动、冷启动（`-no-snapshot-load`）、无窗口后台启动（`-no-window`）、清除数据启动（`-wipe-data`）。
+- **多种启动模式**：常规启动、**`scrcpy` 启动**（无窗口后台启动并通过 `scrcpy` 投屏，关闭窗口自动停机）、冷启动（`-no-snapshot-load`）、无窗口后台启动（`-no-window`）、清除数据启动（`-wipe-data`）。
 - **硬件与启动参数**：编辑 RAM、VM Heap、内部存储、SD 卡、GPU 模式、摄像头、实体键盘，以及按设备保存 HTTP 代理、DNS、静音与附加启动参数。
-- **克隆、快照与自愈**：支持一键克隆 AVD、保存/恢复/删除状态快照、清理用户数据与缓存，以及启动失败诊断。
+- **克隆、快照与访达直达**：支持一键克隆 AVD、保存/恢复/删除状态快照、清理用户数据与缓存、在访达中打开 `.avd` 目录及启动失败诊断。
 
 ### 4. 物理真机与 `scrcpy` 一键投屏
 - 自动识别 USB / 无线 ADB 真机，支持输入 `IP:端口` 连接或通过配对码完成 Android 11+ 无线配对。
-- 内置按需托管的 `scrcpy` 支持：真机卡片一键开启低延迟投屏与键鼠反控，无需提前手动配置环境。
+- 内置按需托管的 `scrcpy` 支持：真机/模拟器一键开启低延迟投屏、键鼠反控与**窗口置顶开关**，支持初始化/设置页一键安装与下载进度条展示。
 
 ### 5. 多设备并发矩阵（Device Matrix）
 - 支持同时勾选多台在线模拟器与物理真机，并发执行 **APK 安装 → 自动化流水线 → 截屏 → 性能采样**。
-- 自动生成**执行状态与性能横向对比表**（耗时 / 内存 / CPU / Jank 掉帧率）与**横向对比截图墙**。
+- 自动生成**执行状态与性能横向对比表**（耗时 / 内存 / CPU / Jank 掉帧率）与**横向对比截图墙**，并支持一键导出 **HTML（含 Base64 截图）** 与 **Markdown** 测试报告。
 
-### 6. ADB 深度调试套件
+### 6. ADB 深度调试套件与跨平台预设
 - **拖拽即用**：将 `.apk` 拖入设备卡片自动安装（遇降级或签名冲突自动弹窗引导），拖入其他文件自动推送至 `/sdcard/Download/`。
-- **调试面板**：涵盖应用管理（版本/清数据/强行停止/导出 APK/卸载）、文件浏览器、实时 Logcat（正则/包名过滤、JSON 格式化、Crash 折叠）、性能监控（CPU / 内存 / 帧率时序图）、UI 布局 Inspector、自动化流水线（Workflow 编排与脱敏导入导出）、抓包隧道与 CA 证书向导、GPS 虚拟定位及场景预设。
+- **带壳水印截屏 & 语言直达**：支持生成带深色手机外壳与设备参数水印（型号/系统版本/分辨率/前台 Activity）的截图，并提供「语言设置」一键跳转按钮。
+- **多形态设备专属控制**：支持折叠屏姿态切换（展开 / 半折 / 闭合 / 恢复默认）、Wear OS 表冠滚动与侧键、TV/车机方向键与遥控器按键。
+- **跨平台快捷预设（React Native / Flutter）**：内置 React Native Metro `8081` 端口转发开关与 Dev Menu 快捷键，以及 Flutter / KMP 环境自检与一键静默 `sdkmanager --licenses` 协议修复。
+- **调试面板全套工具**：涵盖应用管理、文件浏览器、实时 Logcat（正则/包名过滤、JSON 格式化、Crash 折叠）、性能监控（CPU / 内存 / 帧率时序图）、UI 布局 Inspector、自动化流水线（支持**自然语言 AI 生成步骤**）、抓包隧道与 CA 证书向导及 GPS 虚拟定位。
 
-### 7. AI 崩溃诊断（BYOK）
+### 7. AI 崩溃诊断与流水线编排（BYOK）
 - 支持 OpenAI 兼容接口（OpenAI / DeepSeek / Gemini / 通义千问 / Claude / 本地 Ollama），下拉选择模型自动联动 Endpoint，也支持自定义模型 ID 与中转地址。
-- API Key 加密保存在 macOS 钥匙串（Keychain），可在模拟器启动失败或 Logcat 捕获 Crash 时一键生成根因分析与修复建议。
+- API Key 加密保存在 macOS 钥匙串（Keychain），可在模拟器启动失败或 Logcat 捕获 Crash 时一键生成根因分析，也支持用**自然语言直接生成 `AutomationWorkflow` 自动化步骤**。
 
 ### 8. 效率与协作
 - **菜单栏常驻 & 命令面板**：顶部菜单栏快捷启停与截屏，支持 `⌘K` 全局命令面板，退出主窗口后可保持模拟器后台运行。

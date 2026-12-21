@@ -6,6 +6,84 @@ extension ADBDebugSheet {
     var workflowsTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                GroupBox(L10n.pick("跨平台开发快捷预设 (React Native / Flutter)", "Cross-Platform Presets (React Native / Flutter)", language: store.appLanguage)) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(rnMetroReverseActive ? Color.green : Color.secondary.opacity(0.4))
+                                .frame(width: 8, height: 8)
+                            Text("React Native Metro (8081):")
+                                .font(.caption.weight(.medium))
+
+                            Button(rnMetroReverseActive
+                                   ? L10n.pick("关闭 8081 转发", "Disable 8081", language: store.appLanguage)
+                                   : L10n.pick("开启 8081 转发", "Enable 8081", language: store.appLanguage)) {
+                                Task {
+                                    let ok = await store.setReversePort(8081, enabled: !rnMetroReverseActive, on: target)
+                                    if ok {
+                                        rnMetroReverseActive = await store.isReversePortActive(8081, on: target)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+
+                            Button(L10n.pick("打开 RN Dev Menu", "RN Dev Menu", language: store.appLanguage)) {
+                                Task {
+                                    _ = await store.runADB(serial: target.serial, arguments: ["shell", "input", "keyevent", "82"])
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("KEYCODE_MENU (82)")
+
+                            Spacer()
+                        }
+
+                        HStack(spacing: 10) {
+                            Text("Flutter / KMP:")
+                                .font(.caption.weight(.medium))
+
+                            Button(L10n.pick("一键修复 SDK Licenses", "Accept SDK Licenses", language: store.appLanguage)) {
+                                isRunningCrossPlatformAction = true
+                                Task {
+                                    defer { isRunningCrossPlatformAction = false }
+                                    _ = await store.acceptAllSDKLicenses()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isRunningCrossPlatformAction)
+
+                            Button(L10n.pick("跨平台环境自检", "Check Environment", language: store.appLanguage)) {
+                                isRunningCrossPlatformAction = true
+                                Task {
+                                    defer { isRunningCrossPlatformAction = false }
+                                    crossPlatformStatusText = await store.checkCrossPlatformEnvironment()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isRunningCrossPlatformAction)
+
+                            if isRunningCrossPlatformAction {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+
+                        if !crossPlatformStatusText.isEmpty {
+                            Text(crossPlatformStatusText)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(8)
+                    .task {
+                        rnMetroReverseActive = await store.isReversePortActive(8081, on: target)
+                    }
+                }
+
                 GroupBox(L10n.pick("调试场景预设", "Debug Scene Presets", language: store.appLanguage)) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
@@ -105,6 +183,42 @@ extension ADBDebugSheet {
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                             .disabled(newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || wfDraftSteps.isEmpty)
+                        }
+
+                        HStack(spacing: 8) {
+                            TextField(
+                                L10n.pick("AI 描述生成步骤（如：开启深色模式，等2秒后截屏）", "AI prompt (e.g. enable dark mode, wait 2s, screenshot)", language: store.appLanguage),
+                                text: $wfAIPrompt
+                            )
+                            .textFieldStyle(.roundedBorder)
+
+                            Button {
+                                isGeneratingAIWorkflow = true
+                                let promptText = wfAIPrompt
+                                Task {
+                                    defer { isGeneratingAIWorkflow = false }
+                                    do {
+                                        let generated = try await store.generateWorkflowWithAI(instruction: promptText)
+                                        wfDraftSteps = generated.steps
+                                        if newWorkflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                           let suggested = generated.name, !suggested.isEmpty {
+                                            newWorkflowName = suggested
+                                        }
+                                        store.showToast(L10n.pick("AI 已生成 \(generated.steps.count) 个步骤", "AI generated \(generated.steps.count) steps", language: store.appLanguage))
+                                    } catch {
+                                        store.showToast(error.localizedDescription)
+                                    }
+                                }
+                            } label: {
+                                if isGeneratingAIWorkflow {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Label(L10n.pick("AI 生成", "AI Generate", language: store.appLanguage), systemImage: "sparkles")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isGeneratingAIWorkflow || wfAIPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
 
                         HStack(spacing: 8) {
